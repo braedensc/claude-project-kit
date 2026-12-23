@@ -1,0 +1,26 @@
+# Dependabot opens a pull request when a dependency has a newer version or a
+# known vulnerability. Each PR runs the normal CI; a person merges it.
+#
+# cooldown: a new version must be at least 7 days old before Dependabot
+# proposes it. Most malicious releases are caught and removed within days.
+# Security updates are not delayed by it.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
