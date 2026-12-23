@@ -47,8 +47,8 @@ One honest qualification, measured 2026-08-26 and extended 2026-09-20 (`npm run
 test:bypass`, docs/SECURITY.md § *What the pattern guards actually carry*): the **Bash**
 guards below read raw command text that bash rewrites before running it, and all seven
 measured ones classify as **advisory** — a respelling gets past them. The newer
-marker-scrub guard (KIT-107) is advisory by construction and unmeasured. That is a
-fact about the threat model, **not a licence**.
+marker-scrub guard (KIT-107) and the install guard are advisory by construction and
+unmeasured. That is a fact about the threat model, **not a licence**.
 Working around a block is exactly the behaviour the guard exists to make visible, and
 the durable layers (branch protection, CI, `permissions.deny`, the sandbox) will catch
 it anyway. If a guard is in your way, say so and stop — never respell the command.
@@ -132,6 +132,16 @@ it anyway. If a guard is in your way, say so and stop — never respell the comm
   `*.pem`/`*.key`/`id_rsa`/`credentials` (path-target match, any leading command),
   no embedding secret values, no `rm -rf`, no `curl|sh`, no push to `main`, no bare
   `--force`. Stack-specific remote-DB guards are fenced in the hook.
+- **Install guard** — **you install only what a lockfile already pins.** Allowed:
+  `npm ci` and each tool's frozen form (`pnpm install --frozen-lockfile`, `yarn install
+  --immutable`, `uv sync --locked`, `pip install --require-hashes -r <file>`), and
+  `npx <tool>` for a tool the project already has. Blocked: adding, updating or
+  re-resolving (`npm install [pkg]`, bare `npm install` too, `npm update`, `npm audit
+  fix`, `pip install`, `uv add`, `brew install`) and fetch-and-run (`npx <not
+  installed>`, `pnpm dlx`, `uvx`, `pipx run`). An install runs other people's code as
+  the owner's account, so which code arrives is the owner's decision, like a merge.
+  **Print the command for the human**, with one line on why, and never write lockfile
+  entries by hand. (A grep or a message that only names an install is fine.)
 - **Egress guard** — a network tool (`curl`/`wget`/`scp`/`sftp`/`nc`) aimed at a
   **non-allowlisted host** with an exfil shape (upload/data flags, `@file` payload,
   `$VAR` spliced in the URL, or any `scp`/`nc` push) is blocked; plain GETs are
@@ -510,7 +520,8 @@ npm run test:cleanup-probe   # the cleanup probe (KIT-468): a snapshot of the ro
 npm run check:temp-leaks     # every battery once, one at a time, in its own empty TMPDIR;
                              #   a folder, process or file left behind fails (CI runs it);
                              #   `-- --sigterm 1` stops each with SIGTERM 1 s in instead
-npm install             # installs husky + secretlint, wires the pre-commit hook
+npm ci                  # installs husky + secretlint as the lockfile pins them, wires
+                        #   the pre-commit hook (a session may not run `npm install`)
 ```
 
 `scripts/check_delivery_config.py` also runs bare (no `--selftest`) to validate a real

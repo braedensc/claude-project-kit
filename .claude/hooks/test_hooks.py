@@ -2077,6 +2077,23 @@ def main():
 
     stack_hooks = {s: make_stack_repo(s) for s in STACK_SCENARIOS}
 
+    # Install guard: a project that already has one tool (node_modules/.bin/vitest), one
+    # package with no command link (node_modules/@scope/kit), a command of its own
+    # (package.json "bin") and a folder below its root. `in_app` runs a command there.
+    tools_root = os.path.realpath(tempfile.mkdtemp(prefix="hook-battery-tools-"))
+    os.makedirs(os.path.join(tools_root, "node_modules", ".bin"))
+    open(os.path.join(tools_root, "node_modules", ".bin", "vitest"), "w").close()
+    os.makedirs(os.path.join(tools_root, "node_modules", "@scope", "kit"))
+    with open(os.path.join(tools_root, "node_modules", "@scope", "kit", "package.json"), "w") as _fh:
+        _fh.write("{}")
+    with open(os.path.join(tools_root, "package.json"), "w") as _fh:
+        json.dump({"name": "battery-app", "bin": {"battery-cli": "cli.js"}}, _fh)
+    os.makedirs(os.path.join(tools_root, "packages", "web"))
+    pl_cleanup.append(tools_root)
+
+    def in_app(c):
+        return at(bash(c), tools_root)
+
     # (name, payload, expect_block, hook_path)
     cases = [
         # ── universal: destructive shell ─────────────────────────────────────
@@ -2850,6 +2867,162 @@ def main():
          bash("env -u CLAUDECODE claude -p hello"), ALLOW, HOOK),
         ("a scrubbed marker for a project's own script allowed",
          bash("env -u CLAUDECODE python3 scripts/run_eval.py"), ALLOW, HOOK),
+
+        # ── install guard: a session installs only what a lockfile already pins ──
+        # An install runs other people's code as this account, so choosing which code
+        # arrives is the owner's step. Blocked: adding, updating, re-resolving and
+        # fetch-and-run. Allowed: each tool's lockfile-faithful install, and a tool the
+        # project already has.
+        *[("install guard: `%s` blocked" % c, bash(c), BLOCK, HOOK) for c in (
+            "npm install left-pad",
+            "npm i -D vitest",
+            "npm install",                                   # bare: can re-resolve the lockfile
+            "npm install --package-lock-only",
+            "npm --prefix ./app add zod",                    # a value flag before the subcommand
+            "npm update",
+            "npm audit fix",
+            "npm dedupe",
+            "npm init vite@latest app",
+            "sudo npm install -g typescript",                # through a wrapper
+            "cd app && npm install left-pad",
+            "sh -c 'npm install left-pad'",                  # nested shell
+            "echo left-pad | xargs npm install",
+            "/opt/homebrew/bin/npm install left-pad",        # named by its path
+            "npm $SUB left-pad",                             # a subcommand the hook cannot read
+            "corepack pnpm add zod",
+            "pnpm add zod",
+            "pnpm install",
+            "pnpm --filter web add zod",
+            "pnpm dlx cowsay",
+            "pnpx cowsay",
+            "yarn add zod",
+            "yarn",                                          # bare yarn IS an install
+            "yarn install",
+            "yarn global add typescript",
+            "bun add zod",
+            "bun install",
+            "pip install requests",
+            "pip3 install -r requirements.txt",              # pinned by name is not pinned by hash
+            "pip3.12 install requests",
+            "python3 -m pip install requests",
+            "uv add httpx",
+            "uv pip install httpx",
+            "uv sync",
+            "uv lock",
+            "uv run --with rich python x.py",
+            "uv tool install ruff",
+            "uvx ruff check",
+            "pipx install black",
+            "pipx run cowsay",
+            "poetry add httpx",
+            "conda install numpy",
+            "mamba env create -f environment.yml",
+            "brew install jq",
+            "brew upgrade",
+            "brew tap some/tap",
+            "brew bundle",
+            "gem install rails",
+            "bundle add rails",
+            "cargo install ripgrep",
+            "cargo add serde",
+            "go install golang.org/x/tools/gopls@latest",
+            "go get example.com/pkg",
+            "deno add jsr:@std/path",
+            "deno install",
+            "npx vitest run",                                # no directory known: cannot tell
+        )],
+        *[("install guard: `%s` allowed" % c, bash(c), ALLOW, HOOK) for c in (
+            "npm ci",
+            "npm ci --ignore-scripts",
+            "npm clean-install",
+            "npm run build",
+            "npm test",
+            "npm run update",                                # a script NAMED update
+            "npm --silent run update",
+            "npm audit --package-lock-only",
+            "npm audit signatures",
+            "npm ls --depth=0",
+            "npm view left-pad version",
+            "npm outdated",
+            "npm rebuild esbuild",
+            "npm init -y",
+            "npm uninstall left-pad",
+            "npm config get ignore-scripts",
+            "npm --version",
+            "npm install --help",
+            "pnpm install --frozen-lockfile",
+            "pnpm run build",
+            "pnpm exec vitest run",
+            "yarn install --immutable",
+            "yarn --frozen-lockfile",
+            "yarn test",
+            "yarn --version",
+            "bun install --frozen-lockfile",
+            "bun run dev",
+            "pip install --require-hashes -r requirements.txt",
+            "pip list",
+            "pip freeze",
+            "python3 -m pip list",
+            "python3 -m venv .venv",
+            "python3 scripts/install.py",                    # a script named install
+            "uv sync --locked",
+            "uv lock --check",
+            "uv run pytest",
+            "uv run pytest --with coverage",                 # the flag is pytest's, after the word
+            "uv pip list",
+            "poetry install",
+            "pipx list",
+            "conda list",
+            "brew list",
+            "brew outdated",
+            "brew info jq",
+            "brew bundle check",
+            "brew --version",
+            "gem list",
+            "bundle install",
+            "bundle exec rake",
+            "cargo build --locked",
+            "cargo test",
+            "go build ./...",
+            "go install ./cmd/tool",                         # local code, nothing fetched
+            "go mod download",
+            "deno install --frozen",
+            "deno task dev",
+            "npx --version",
+            "npx --no cowsay",                               # never downloads
+            # commands that only NAME an install: one word of another command
+            'grep -rn "npm install" README.md',
+            'echo "run: pip install requests"',
+            "git log --grep='brew install'",
+            "command -v yarn",
+            "which npx",
+            "man npm-install",
+            "docker run node:22 npm install left-pad",       # inside a container
+            "ssh build-host 'npm install left-pad'",         # on another machine
+            "$PM install left-pad",                          # a tool named by a variable: not judged
+        )],
+        *[("install guard, in a project that has vitest: `%s` blocked" % c, in_app(c), BLOCK, HOOK)
+          for c in (
+            "npx cowsay hi",
+            "npx --yes create-thing",
+            "npx vitest@4 run",                              # a version asks the registry
+            "npx -p typescript tsc",
+            'npx "$TOOL"',
+            "npm exec -- cowsay",
+            "bunx cowsay",
+            'cd "$DIR" && npx vitest run',                   # a directory the hook cannot read
+        )],
+        *[("install guard, in a project that has vitest: `%s` allowed" % c, in_app(c), ALLOW, HOOK)
+          for c in (
+            "npx vitest run",
+            "npx -p vitest vitest run",
+            "npm exec -- vitest run",
+            "npx @scope/kit",                                # installed, with no command link
+            "npx battery-cli doctor",                        # the project's own command
+            "npx ./tools/run.js",                            # a local file
+            "cd packages/web && npx vitest run",             # found above the directory
+            "bunx vitest run",
+        )],
 
         # ── fail-open on malformed harness input (by design) ─────────────────
         ("garbage stdin allowed (fail-open)", None, ALLOW, HOOK),
@@ -3932,6 +4105,20 @@ def main():
         ("stderr reason: an API merge block says reads stay allowed",
          bash("gh api -X PUT repos/o/r/pulls/7/merge"),
          "its checks and its merge state through the API stays allowed", HOOK),
+        # The install block is only worth its friction if it says what the command would
+        # do, names the form that IS allowed, and hands the step to the owner.
+        ("stderr reason: an install block says what the command does",
+         bash("npm install left-pad"), "adds or changes a package", HOOK),
+        ("stderr reason: a bare install is pointed at the lockfile-faithful one",
+         bash("npm install"), "`npm ci` (it installs exactly what the lockfile pins)", HOOK),
+        ("stderr reason: an install block routes the step to the owner",
+         bash("pip install requests"), "print the exact command for the owner", HOOK),
+        ("stderr reason: an install block says not to write lockfile entries by hand",
+         bash("npm install left-pad"), "do not write lockfile entries by hand", HOOK),
+        ("stderr reason: an npx block names the tool the project does not have",
+         in_app("npx cowsay hi"), "`npx cowsay` names a tool this project does not have installed", HOOK),
+        ("stderr reason: a machine-wide install says nothing is allowed",
+         bash("brew install jq"), "nothing: this one is always the owner's step", HOOK),
         # KIT-107: the marker-scrub block names the marker, says what the refusal it
         # walks around protects, and says to stop and report rather than respell.
         ("stderr reason: the marker-scrub block names the marker it saw removed",

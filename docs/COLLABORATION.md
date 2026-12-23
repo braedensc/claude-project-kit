@@ -556,6 +556,19 @@ Stop hook between them:
      terminal, which no script can tell apart; the hook reads the command first. A grep
      that only names a script passes. Advisory: a marker name held in a variable gets
      through. What holds is the role account's mode-600 files and the sandbox.
+   - **Install guard** — a session installs only what a lockfile already pins. Each
+     tool's lockfile-faithful install stays allowed (`npm ci`, `pnpm install
+     --frozen-lockfile`, `yarn install --immutable`, `uv sync --locked`, `pip install
+     --require-hashes -r <file>`), and so does `npx <tool>` for a tool the project
+     already has. Blocked: adding, updating or re-resolving (`npm install [pkg]`,
+     `npm update`, `npm audit fix`, `pip install`, `uv add`, `brew install`) and
+     fetch-and-run (`npx <not installed>`, `pnpm dlx`, `uvx`, `pipx run`). An install
+     runs other people's code as the owner's account, so which code arrives is the
+     owner's decision, like a merge: the block says to print the command for the
+     owner. A grep, an echo or a commit message that only names an install passes.
+     Advisory: a tool named by a variable, an install inside a script, and a lockfile
+     entry written by hand get through. What holds is review of the lockfile diff,
+     CI's own clean install, `ignore-scripts` and the sandbox's network allowlist.
    - **Pipeline guards** (`docs/PIPELINE-CONTRACT.md`) — six more blocks that exist
      **only** when a project opted into the agentic delivery pipeline. The single
      discriminator is whether `delivery.json` exists at the repo root, and the
