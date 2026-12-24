@@ -5011,6 +5011,16 @@ def main():
           f"settings timeout (KIT-684) (deadline {_dl}, backstop {_gr}, timeout {_wired})")
     failures += 0 if ok else 1
 
+    # …and those settings send it EVERY tool call (KIT-984). A tool the matcher leaves out is
+    # never judged at all, a merge by a connected server included, and nothing would say so.
+    seq_ran += 1
+    _sent = [_m.get("matcher", "") for _m in _pre
+             if any("pre-tool-use.py" in str(h.get("command", "")) for h in _m.get("hooks", []))]
+    ok = any(m in ("", "*", ".*") for m in _sent)
+    print(f"[{'PASS' if ok else 'FAIL'}] the settings send the hook every tool call, whatever "
+          f"the tool is called (KIT-984) (matcher {_sent})")
+    failures += 0 if ok else 1
+
     # …and every subprocess the hook starts has its own timeout, so no single git or gh call
     # can spend the whole deadline unannounced.
     seq_ran += 1
