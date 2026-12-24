@@ -94,6 +94,8 @@ CONF_DEFAULTS = {
     "USAGE_FILE": usage_job.DEFAULT_OUT, "USAGE_INTERVAL_SECONDS": "900", "MORNING_INTERVAL_SECONDS": "600",
     # KIT-860: the runner's store_dir, whose runs the usage job counts beside the logs. Empty: off, until a lane moves.
     "RUNNER_STORE": "",
+    # The folder that holds the jobs' `node`, first on the job's PATH (Stage E's NODE_DIR_KEY rule). Empty: as it was.
+    "NODE_BIN_DIR": "",
 }
 CONF_KEYS = set(CONF_REQUIRED) | set(CONF_DEFAULTS)
 # Left invalid on purpose, so an unedited copy of the example cannot run.
@@ -242,6 +244,7 @@ def validate_conf(values, invoking_user=None):
     need("ROLE_KIT_CLONE" in bad or c["ROLE_KIT_CLONE"].rstrip("/") == se.ROLE_KIT_CLONE_PATH,
          "ROLE_KIT_CLONE is not Stage E's clone, %s" % se.ROLE_KIT_CLONE_PATH)
     e.extend(path_problems(c, ns.ROLE_HOME_SENTINEL, bad))
+    e.extend(se.node_dir_errors(c))
     return c, e
 
 
@@ -378,7 +381,7 @@ def job_specs(c, home):
 def render_plist(c, home, job):
     """Stage E's own PLIST, filled in. launchd expands nothing, so home and log are absolute; `$HOME` is /bin/sh's."""
     esc = _xml_escape
-    return se.PLIST.format(label=esc(job["label"]), account=esc(c["ROLE_ACCOUNT"]), home=esc(home), path=esc(se.DAEMON_PATH),
+    return se.PLIST.format(label=esc(job["label"]), account=esc(c["ROLE_ACCOUNT"]), home=esc(home), path=esc(se.daemon_path(c)),
                            command=esc(job["command"]), interval=job["interval"], log=esc(job["log"]))
 
 
@@ -1241,6 +1244,13 @@ def _cases(check, tmp):
                                                  "queue.conf", []))
 
     # the plists
+    def node_paths(value):          # this installer's own route from a conf to each job's PATH
+        conf, errs = parse(text(**({} if value is None else {"NODE_BIN_DIR": value})))
+        return errs, [plistlib.loads(job["body"].encode("utf-8"))["EnvironmentVariables"]["PATH"]
+                      for job in job_specs(conf, "/srv/role-home")]
+    for name, got, want in se.node_dir_cases(node_paths):
+        check("plists: " + name, got, want)
+
     def plists():
         fake, conf = world()
         out = []

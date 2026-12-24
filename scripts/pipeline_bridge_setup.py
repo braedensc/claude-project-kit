@@ -329,6 +329,10 @@ CONF_KEYS = {
     "DIRECT_MAX_AGE_MINUTES": ("10", "a direct ask first read later than this after it was "
                                      "sent, say after the Mac slept, gets a question instead, 1 "
                                      "to 1440"),
+    "NODE_BIN_DIR": ("", "the folder that holds the `node` the jobs use, first on this job's PATH "
+                         "and the always-on job's (the Stage E installer's own rule): one absolute "
+                         "folder, the same one every part's settings file names. Empty: the PATH "
+                         "stays as it is"),
 }
 # KIT-561: instant replies. Off by default; with it off nothing here changes what is composed.
 CONF_KEYS.update(push_setup.CONF_KEYS)
@@ -486,6 +490,7 @@ def validate_conf(values):
     errors.extend(tech_lead_conf_errors(conf))
     errors.extend(standup_problems(conf))
     errors.extend(push_setup.problems(conf))
+    errors.extend(se.node_dir_errors(conf))
     # The job's own check runs whatever the checks above found, so every bad value is
     # named in one pass. A value both refuse is named once, by its conf key.
     named = [k for k in COMPOSED_AS if any(e.startswith(k + " ") for e in errors)]
@@ -1179,7 +1184,7 @@ def render_plist(conf, home):
     log = os.path.dirname(resolve(conf["BRIDGE_CONFIG"], home)) + "/" + LOG_NAME
     return PLIST.format(
         label=_xml_escape(conf["JOB_LABEL"]), account=_xml_escape(conf["ROLE_ACCOUNT"]),
-        home=_xml_escape(home), path=_xml_escape(se.DAEMON_PATH),
+        home=_xml_escape(home), path=_xml_escape(se.daemon_path(conf)),
         command=_xml_escape(job_command(conf)), interval=int(conf["INTERVAL_SECONDS"]),
         log=_xml_escape(log))
 
@@ -2987,7 +2992,7 @@ def writer_command(conf, from_stdin=False):
     script = conf["ROLE_KIT_CLONE"].rstrip("/") + "/scripts/" + VOICE_SCRIPT
     config = "-" if from_stdin else '"%s"' % sh_path(conf["BRIDGE_CONFIG"])
     return ('PATH=%s; export PATH; set -a; . "%s"; set +a; exec /usr/bin/python3 "%s" probe '
-            '--config %s' % (shlex.quote(se.DAEMON_PATH), sh_path(conf["ENV_FILE"]),
+            '--config %s' % (shlex.quote(se.daemon_path(conf)), sh_path(conf["ENV_FILE"]),
                              sh_path(script), config))
 
 
@@ -3044,7 +3049,7 @@ def turn_command(conf):
             '&& grep -q "def do_reach" "%s"; then exec /usr/bin/python3 "%s" probe --config '
             '"%s"; else echo "behind: the role account\'s copy of the kit lacks the tech '
             'lead\'s turn or its tool server"; exit 4; fi'
-            % (shlex.quote(se.DAEMON_PATH), sh_path(conf["ENV_FILE"]), turn_py, tools_py,
+            % (shlex.quote(se.daemon_path(conf)), sh_path(conf["ENV_FILE"]), turn_py, tools_py,
                tools_py, turn_py, sh_path(conf["BRIDGE_CONFIG"])))
 
 
@@ -4356,6 +4361,21 @@ def selftest():
               cmd.startswith('set -a; . "$HOME/.stage-e/env"; set +a; exec /usr/bin/python3 '
                              '"$HOME/.stage-e/kit/scripts/pipeline_bridge.py" run --config '
                              '"$HOME/.stage-e/bridge.json"'), True)
+        def node_paths(value):      # this installer's own route from a conf to each job's PATH
+            over = {} if value is None else {"NODE_BIN_DIR": value}
+            conf_n, errs_n = validate_conf(dict(values, PUSH_MODE="yes", TECH_LEAD_TURN="yes",
+                                                PUSH_JOB_LABEL="com.example.bridge-push", **over))
+            path_of = lambda text: plistlib.loads(text.encode("utf-8"))["EnvironmentVariables"]["PATH"]  # noqa: E731
+            probes = [shlex.split(cmd.partition(";")[0])[0].partition("=")[2]
+                      for cmd in (writer_command(conf_n), turn_command(conf_n))]
+            return ([e for e in errs_n if e.startswith("NODE_BIN_DIR")],
+                    [path_of(render_plist(conf_n, "/srv/role-home")),
+                     path_of(push_setup.render_plist(conf_n, "/srv/role-home", _xml_escape, resolve))] + probes)
+        import plistlib
+        for name, got, want in se.node_dir_cases(node_paths):
+            check("plists-and-probes " + name, got, want)
+        check("plists-and-probes carry the job's PATH: two plists, the writer's probe and the turn's",
+              node_paths(None), ([], [se.DAEMON_PATH] * 4))
         plist = render_plist(conf, "/srv/role-home")
         check("plist-runs-as-the-role-account",
               ("<string>_exdispatch</string>" in plist, "com.example.bridge" in plist,

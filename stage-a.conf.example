@@ -186,3 +186,13 @@ AUTO_REPLAN_PER_DAY=20
 # runner lane: the installer refuses a clone whose planner does not read it. To switch a
 # project back, turn its lanes.plan off; empty this only once no run there is in flight.
 RUNNER_SETTINGS=
+
+# OPTIONAL. The folder that holds the `node`, `npm` and `npx` the jobs use. Set, it goes
+# first on the planner job's PATH, so the job finds that Node before any other on this
+# Mac. Which Node a Mac has is that Mac's own fact, so it is set here and never in the
+# kit's code. Every part's settings file takes this key: give each the same folder, or
+# type it once under [shared] in the settings folder (docs/SETTINGS.md). One absolute
+# folder the role account can read, with a `node` in it, and not one any account can
+# write to. The job takes it when this installer runs again. Leave EMPTY and the job's
+# PATH stays as it is. Example: NODE_BIN_DIR=/opt/homebrew/opt/node@22/bin
+NODE_BIN_DIR=

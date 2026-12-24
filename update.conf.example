@@ -67,6 +67,17 @@ KIT_CHECKOUT=
 # One hourly pass of the checks in docs/UPDATE-OPERATOR.md, "The health
 # watch". It alerts only when a kind CHANGES between firing and ok.
 
+# The folder that holds the `node`, `npm` and `npx` the jobs use.  Set, it goes
+# first on the health watch's PATH, ahead of the folders brew, gh, npm, git and
+# claude are found in.  Any of those can hold another Node (Homebrew's main
+# folder does), and the first `npm` on the PATH is the one the watch runs.
+# Give every part's settings file the same folder, or type it once under
+# [shared] in the settings folder (docs/SETTINGS.md).  RULE: empty, or one
+# absolute folder with a `node` in it, and not one any account can write to.
+# Empty: the PATH stays as it is.  The job takes it at the next `install`.
+# Example: NODE_BIN_DIR=/opt/homebrew/opt/node@22/bin
+NODE_BIN_DIR=
+
 # The status file the heartbeat monitor reads (the Slack path). It must sit
 # where the dispatcher's role account can read it, so not in your home:
 # /Users/Shared is the macOS place for that. Empty: no status file, and the

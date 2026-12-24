@@ -542,3 +542,18 @@ DIFF_CAP_CHARS=120000
 #
 # RULE: a whole number. 0 keeps them for ever.
 STATE_KEEP_DAYS=30
+
+# The folder that holds the `node`, `npm` and `npx` the jobs use.  Set, it goes
+# first on every job's PATH, so a job finds that Node before any other on this
+# Mac.  Homebrew's main folder and /usr/local/bin can each hold an older Node,
+# and both are on the PATH already.
+#
+# Which Node a Mac has, and where, is that Mac's own fact, so it is set here and
+# never in the kit's code.  Every part's settings file takes this key: give each
+# the same folder, or type it once under [shared] in the settings folder
+# (docs/SETTINGS.md).  A job takes it when its installer runs again.
+#
+# RULE: empty, or one absolute folder the role account can read, with a `node`
+# in it.  Not a folder any account can write to.  Empty: every job's PATH stays
+# as it is.  Example: NODE_BIN_DIR=/opt/homebrew/opt/node@22/bin
+NODE_BIN_DIR=

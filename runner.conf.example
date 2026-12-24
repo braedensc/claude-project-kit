@@ -74,3 +74,11 @@ ENGINE_DIR=/usr/local/pipeline-runner/kit
 #APPROVAL_STATES_APP=code:ready-state-id, acceptance:ready-state-id, plan:plan-it-state-id
 # The hosts its sessions may reach. Left out, the runner allows github.com and api.github.com.
 #ALLOWED_HOSTS_APP=github.com, api.github.com, registry.npmjs.org
+
+# The folder that holds the `node`, `npm` and `npx` the jobs use. Set, it goes first on the runner job's PATH, and on
+# the PATH of every session the runner starts (`node_bin_dir` in runner.json), so a session's `npm` and its commit
+# hooks find that Node before any other on this Mac. Give every part's settings file the same folder, or type it once
+# under [shared] in the settings folder (docs/SETTINGS.md). One absolute folder the role account can read, with a `node`
+# in it; not one any account can write to, and not inside RUNNER_DIR. Unset: both PATHs stay as they are.
+# Example: NODE_BIN_DIR=/opt/homebrew/opt/node@22/bin
+#NODE_BIN_DIR=

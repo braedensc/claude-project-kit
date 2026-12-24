@@ -75,6 +75,8 @@ CONF_DEFAULTS = {
     # KIT-708: where our own runner is, and which of its projects each repository is. It switches nothing: the
     # runner's own `lanes.acceptance` does. Empty: no repository's check goes to the runner.
     "ACCEPTANCE_RUNNER_LANE_REPOS": "", "ACCEPTANCE_RUNNER_STORE_DIR": "",
+    # The folder that holds the jobs' `node`, first on the job's PATH (Stage E's NODE_DIR_KEY rule). Empty: as it was.
+    "NODE_BIN_DIR": "",
 }
 CONF_KEYS = set(CONF_REQUIRED) | set(CONF_DEFAULTS)
 # Left invalid on purpose, so an unedited copy of the example cannot run.
@@ -174,8 +176,10 @@ def validate_conf(values, invoking_user=None):
     names = [ENTRY_PREFIX + r.split("/")[-1].lower() for r in repos]
     need(len(set(names)) == len(names), "ACCEPTANCE_REPOS holds two repositories with one name: their entries would share it")
     path_ok = lambda v: bool(ns._PATH_RE.match(v)) and "/../" not in v + "/" and v.rstrip("/") not in ("", "~")   # noqa: E731
+    # ACCEPTANCE_NODE may sit in a versioned folder such as node@22, so it also takes the characters NODE_BIN_DIR does.
     for k in ABS_PATH_KEYS:
-        need(not c.get(k) or c[k].startswith("/") and path_ok(c[k]), "%s must be an absolute path with no `..`" % k)
+        need(not c.get(k) or c[k].startswith("/") and (path_ok(c[k]) or k == "ACCEPTANCE_NODE" and se.plain_abs_path(c[k])),
+             "%s must be an absolute path with no `..`" % k)
     bad = [k for k in ROLE_PATH_KEYS if not path_ok(c[k])]
     e.extend("%s must be `~/…` (the role account's home) or an absolute path, with no `..`" % k for k in bad)
     base = c.get("BASE_GIT_DIR") or ""
@@ -212,6 +216,7 @@ def validate_conf(values, invoking_user=None):
               "ACCEPTANCE_STATE_DIR"):
         need(k in bad or clone is None or not ns._under(ns.resolve_path(c[k], ns.ROLE_HOME_SENTINEL), clone),
              "%s is inside ROLE_KIT_CLONE, a git working tree" % k)
+    e.extend(se.node_dir_errors(c))
     return c, e
 
 
@@ -300,7 +305,7 @@ def job_spec(c, home):
            "log": os.path.dirname(cfg) + "/acceptance.log"}
     esc = _xml_escape
     return dict(job, body=se.PLIST.format(label=esc(job["label"]), account=esc(c["ROLE_ACCOUNT"]), home=esc(home),
-                                          path=esc(se.DAEMON_PATH), command=esc(job["command"]),
+                                          path=esc(se.daemon_path(c)), command=esc(job["command"]),
                                           interval=job["interval"], log=esc(job["log"])))
 
 
@@ -1194,6 +1199,23 @@ def _cases(check, tmp):
         more = validate_conf(values, person)[1]
         return errs, sorted(CONF_KEYS ^ set(values)), len(more) >= 1 and all("still the example" in e or "is required" in e for e in more)
     check("conf: the committed example names every key, and only its placeholders are refused", example(), ([], [], True))
+
+    def node_paths(value):          # this installer's own route from a conf to its job's PATH
+        conf, errs = parse(text(**({} if value is None else {"NODE_BIN_DIR": value})))
+        return errs, [plistlib.loads(job_spec(conf, "/srv/role-home")["body"].encode("utf-8"))["EnvironmentVariables"]["PATH"]]
+    for name, got, want in se.node_dir_cases(node_paths):
+        check("plist: " + name, got, want)
+    check("conf: ACCEPTANCE_NODE may sit in a versioned folder such as node@22, and is still one absolute path", [
+        refused("ACCEPTANCE_NODE must", ACCEPTANCE_NODE="/opt/example/opt/node@22/bin/node"),
+        refused("ACCEPTANCE_NODE must", ACCEPTANCE_NODE="/opt/example/My Node/bin/node"),
+        refused("ACCEPTANCE_NODE must", ACCEPTANCE_NODE="opt/node@22/bin/node"),
+        refused("ACCEPTANCE_NODE must", ACCEPTANCE_NODE="/opt/node@22/../bin/node"),
+        refused("ACCEPTANCE_NODE must", ACCEPTANCE_NODE="/opt/node@22/bin/node;x"),
+        # …and it is that key's alone: every other path here keeps the rule it had.
+        refused("ACCEPTANCE_PLAYWRIGHT_DIR must", ACCEPTANCE_PLAYWRIGHT_DIR="/opt/example/play@wright"),
+        refused("ACCEPTANCE_BROWSERS_PATH must", ACCEPTANCE_BROWSERS_PATH="/opt/example/ms+playwright"),
+        refused("DISPATCHER_CONFIG must", DISPATCHER_CONFIG="/opt/example@dispatcher/config.json")],
+          [False, False, True, True, True, True, True, True])
 
     # what it composes
     fake, conf = world()

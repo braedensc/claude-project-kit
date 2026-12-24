@@ -280,7 +280,7 @@ or `status` for that.
 
 | Command | What it is |
 |---|---|
-| `check` | for a program: two rows, `job` (the file names this kit, this settings file and this interval) and `enable` (launchd holds the job, running that command). Changes nothing, records nothing, asks nothing. Prints one JSON document on stdout; its words go to stderr |
+| `check` | for a program: two rows, `job` (the file names this kit, this settings file and this interval, and its `PATH` starts with `NODE_BIN_DIR` when `update.conf` sets one) and `enable` (launchd holds the job, running that command). Changes nothing, records nothing, asks nothing. Prints one JSON document on stdout; its words go to stderr |
 | `apply` | for a program, after your consent: its answers come through a pipe, and it asks nothing. It writes the job file, and loads the job itself, under its ceiling. A person types `install` instead |
 
 **`apply` reads its answers from a pipe on stdin:**
@@ -313,9 +313,11 @@ there) and is not loaded now was stopped on purpose. `apply` never switches it b
 Run `install` to switch it on yourself.
 
 `install` and `apply` refuse in an agent environment. A job file either one writes records the `brew`, `gh`,
-`npm` and `git` directories your shell has now in the job's `PATH`. `apply` rewrites the file only when it names
-another kit, settings file or interval, so re-run `install` after moving any of them. A "no" changes nothing: a job
-already loaded keeps running.
+`npm` and `git` directories your shell has now in the job's `PATH`, after `NODE_BIN_DIR` when `update.conf` sets
+it (`docs/SETTINGS.md`, "The jobs' Node"). `apply` rewrites the file only when it names another kit, settings file
+or interval, or its `PATH` does not start with `NODE_BIN_DIR`; it then loads the job again, because launchd keeps
+the `PATH` it loaded. Re-run `install` after moving any of the tools. A "no" changes nothing: a job already loaded
+keeps running.
 
 ## What is not proven
 

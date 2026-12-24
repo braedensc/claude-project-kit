@@ -2055,6 +2055,9 @@ other keeps them from starting together.
 </dict></plist>
 ```
 
+With `NODE_BIN_DIR` set in `stage-e.conf`, that folder is first in `PATH`, ahead of
+`/opt/homebrew/bin` (`docs/SETTINGS.md`, "The jobs' Node").
+
 **Type the interpreter's full path, `/usr/bin/python3`, and never a bare `python3`.** All
 four jobs are pinned to Apple's own interpreter, deliberately: a package-manager Python
 earlier on the path cannot verify the tracker's TLS certificate and every call fails with

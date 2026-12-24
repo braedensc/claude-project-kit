@@ -95,8 +95,8 @@ WHAT IT DOES, IN ORDER
      on this Mac" and nothing runs.
   3f. The hourly health check (`scripts/pipeline_watch.py install`), when this Mac has an
      `update.conf`. In Manual it reads, and never changes, whether the LaunchAgent is there,
-     names this kit, this settings file and this interval, and is held by launchd. Level is "up
-     to date". Missing or behind asks, then runs the installer, which shows a dry pass and asks
+     names this kit, this settings file and this interval, has the settings' NODE_BIN_DIR (when
+     one is set) first on its PATH, and is held by launchd. Level is "up to date". Missing or behind asks, then runs the installer, which shows a dry pass and asks
      for its own typed yes; the job is looked at again afterwards, and one not seen loaded is
      "could not be measured", never "updated". A declined or untyped yes is "waiting on you"; a
      job that could not be looked at is "could not be measured". With no `update.conf` it is
@@ -1433,7 +1433,8 @@ def watch_level(conf_path, home, uid, measure):
     """(state, why) of the hourly health check's job, read and never changed: "current" (its job
     file names this kit, this settings file and this interval, and launchd holds it), "missing"
     (no job file, or launchd does not hold it), "behind" (a job file for another kit, settings
-    file or interval) or "unmeasured" (a file or a launchctl answer that could not be read)."""
+    file or interval, or one whose PATH does not start with the settings' NODE_BIN_DIR) or
+    "unmeasured" (a file or a launchctl answer that could not be read)."""
     import plistlib
     try:
         import pipeline_update as pu
@@ -1455,6 +1456,13 @@ def watch_level(conf_path, home, uid, measure):
         return "unmeasured", "its job file could not be read (%s)" % type(exc).__name__
     if args[1:] != want or interval != every:
         return "behind", "its job file names another kit, settings file or interval"
+    # The fourth fact the health check's own `check` compares (pipeline_watch.node_drift): the folder
+    # update.conf names for the jobs' Node is first on the job's PATH. Only that folder: the rest of
+    # the PATH is the folders a shell found its tools in, which say nothing about the settings.
+    node, env = pu.se.node_dir(conf), doc.get("EnvironmentVariables")
+    path = env.get("PATH") if isinstance(env, dict) else None
+    if node and (not isinstance(path, str) or path.split(":")[0] != node):
+        return "behind", "its job file's PATH does not start with NODE_BIN_DIR, the folder the settings name"
     code, out = measure(["launchctl", "print", "gui/%d/%s" % (uid, label)])
     if code is None:
         return "unmeasured", "launchctl did not answer (%s)" % (out or "no reason given")[:80]
@@ -4999,6 +5007,29 @@ def selftest():
         before = len(asked)
         check("watch-level-%s-is-behind-and-launchd-not-asked" % what, (level()[0], len(asked)),
               ("behind", before))
+    # NODE_BIN_DIR: the folder update.conf names must be first on the job file's PATH. The rest of the
+    # PATH is the shell's own and is never compared, so a file with no such setting stays current.
+    node_at = "/opt/example/opt/node@22/bin"
+    with open(update_conf) as fh:
+        plain_conf = fh.read()
+    paths = (None, "/opt/homebrew/bin:%s:/usr/bin" % node_at, node_at + ":/opt/homebrew/bin:/usr/bin")
+    real_seen, update_module.se.node_dir_seen = update_module.se.node_dir_seen, lambda folder: ""
+    try:                                                    # the example's folder is on no machine
+        got = []
+        for named in (False, True):
+            with open(update_conf, "w") as fh:
+                fh.write(plain_conf.replace("NODE_BIN_DIR=\n", "NODE_BIN_DIR=%s\n" % node_at) if named else plain_conf)
+            for value in paths:
+                with open(job_file, "wb") as fh:
+                    plistlib.dump(good if value is None else dict(good, EnvironmentVariables={"PATH": value}), fh)
+                got.append(level())
+    finally:
+        update_module.se.node_dir_seen = real_seen
+        with open(update_conf, "w") as fh:
+            fh.write(plain_conf)
+    check("watch-level-a-job-file-whose-PATH-does-not-start-with-the-settings-NODE_BIN_DIR-is-behind",
+          ([state for state, _why in got], ["NODE_BIN_DIR" in why for _state, why in got[3:5]]),
+          (["current"] * 3 + ["behind", "behind", "current"], [True, True]))
     with open(job_file, "wb") as fh:
         fh.write(b"not a plist")
     check("watch-level-an-unreadable-job-file-is-unmeasured", level()[0], "unmeasured")

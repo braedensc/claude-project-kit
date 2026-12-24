@@ -208,6 +208,7 @@ import json
 import os
 import re
 import shlex
+import stat
 import subprocess
 import sys
 import tempfile
@@ -901,6 +902,9 @@ CONF_DEFAULTS = {
     "GITHUB_APP_ID": "",
     "GITHUB_APP_LOGIN": "",
     "GITHUB_APP_KEY_FILE": "",
+    # The folder that holds the `node` the jobs use, first on every job's PATH (NODE_DIR_KEY,
+    # beside DAEMON_PATH). Empty: the PATH is DAEMON_PATH, as it always was.
+    "NODE_BIN_DIR": "",
 }
 # The names the finding poller takes for TICKET_MODEL (its MODEL_TAG_RE; the selftest pins
 # the two together).
@@ -1139,6 +1143,7 @@ def validate_conf(values):
     if app["GITHUB_APP_KEY_FILE"] and not os.path.isabs(app["GITHUB_APP_KEY_FILE"]):
         errors.append("GITHUB_APP_KEY_FILE must be an absolute path: the app's key file in the role "
                       "account's home (got %r)" % app["GITHUB_APP_KEY_FILE"])
+    errors.extend(node_dir_errors(conf))
     return conf, errors
 
 
@@ -6211,6 +6216,110 @@ PLIST = """<?xml version="1.0" encoding="UTF-8"?>
 # launchd's own default PATH carries no package-manager prefix, so a daemon
 # would silently take a different transport from the one a terminal measures.
 DAEMON_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# NODE_BIN_DIR: the folder that holds the `node`, `npm` and `npx` this machine's jobs use. Set,
+# it goes first in every PATH an installer writes, so a job finds that Node before any other
+# on its path. Which Node a machine has, and where, is that machine's own fact: it is a
+# setting, never a path in this file. Empty, each PATH is what it always was, byte for byte.
+# Every installer takes the key and calls `node_dir_errors` and `daemon_path` below; none keeps a
+# rule of its own, and each one's selftest runs `node_dir_cases` by its own route.
+NODE_DIR_KEY = "NODE_BIN_DIR"
+# One folder, absolute, of plain characters. It goes into a plist and a shell line as it is, and
+# a `:` in it would be two folders.
+_NODE_DIR_RE = re.compile(r"^(?:/[A-Za-z0-9._@+-]+)+/?\Z")
+# Where any account can write. A folder there, first on a job's PATH, could hold another `git`.
+NODE_DIR_UNSAFE = ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders",
+                   "/private/var/folders", "/Users/Shared")
+
+
+def plain_abs_path(value):
+    """True for an absolute path of letters, digits and . _ @ + -, with no `.` or `..` part."""
+    return bool(_NODE_DIR_RE.match(value or "")) and not any(part in (".", "..") for part in value.split("/"))
+
+
+def node_dir(conf):
+    """The conf's NODE_BIN_DIR with no trailing slash, or "" when it sets none."""
+    value = ((conf or {}).get(NODE_DIR_KEY) or "").strip()
+    return value.rstrip("/") if value != "/" else value
+
+
+def node_dir_seen(folder):
+    """What `folder` is, in words, when this account can see that it is wrong; "" when nothing
+    is wrong or it cannot look. A folder another account keeps to itself (its own home) cannot
+    be read from here, and that is no fault: only what can be SEEN to be wrong is said."""
+    try:
+        st = os.stat(folder)
+    except PermissionError:
+        return ""
+    except OSError:
+        return "a folder that is not on this Mac"
+    if not stat.S_ISDIR(st.st_mode):
+        return "something that is not a folder"
+    if st.st_mode & 0o002:
+        return "a folder any account can write to"
+    try:
+        node = os.stat(os.path.join(folder, "node"))
+    except PermissionError:
+        return ""
+    except OSError:
+        return "a folder that holds no `node`"
+    if not (stat.S_ISREG(node.st_mode) and node.st_mode & 0o111):
+        return "a folder whose `node` is not a program"
+    return ""
+
+
+def node_dir_errors(conf):
+    """Every fault of NODE_BIN_DIR, for a validate_conf to add to its own, by key and never by
+    value. Empty is no fault."""
+    value = node_dir(conf)
+    if not value:
+        return []
+    if not plain_abs_path(value):
+        return ["%s must be one absolute folder of letters, digits and . _ @ + -, with no `..`: the "
+                "folder that holds `node`. Empty leaves every job's PATH as it is" % NODE_DIR_KEY]
+    if any(value == bad or value.startswith(bad + "/") for bad in NODE_DIR_UNSAFE):
+        return ["%s is where any account can write, and it would be first on every job's PATH: "
+                "name a folder only you or root can change" % NODE_DIR_KEY]
+    seen = node_dir_seen(value)
+    return ["%s names %s: it must be the folder that holds the `node` the jobs use"
+            % (NODE_DIR_KEY, seen)] if seen else []
+
+
+def daemon_path(conf=None, first=()):
+    """The PATH a job is given: NODE_BIN_DIR when the conf sets it, then `first` (folders an
+    installer found for its own job's programs), then DAEMON_PATH. Each folder once, at its
+    first place. With no NODE_BIN_DIR and no `first` it is DAEMON_PATH itself."""
+    out = []
+    for folder in [node_dir(conf)] + list(first) + DAEMON_PATH.split(":"):
+        if folder and folder not in out:
+            out.append(folder)
+    return ":".join(out)
+
+
+def node_dir_cases(render):
+    """The NODE_BIN_DIR cases every installer's selftest runs, as (name, got, want) rows, so
+    each installer is held to the one rule by its own route. `render(value)` is that route,
+    from a conf to its jobs: (the conf's errors, [the PATH of each job it writes]) for its
+    good conf with NODE_BIN_DIR=value, and with no such line for None."""
+    node_at = "/opt/example/opt/node@22/bin"
+    errs0, base = render(None)
+    real = node_dir_seen
+    globals()["node_dir_seen"] = lambda folder: ""      # the example's folder is on no machine
+    try:
+        errs1, with_node = render(node_at + "/")
+    finally:
+        globals()["node_dir_seen"] = real
+    refused = [[e for e in render(bad)[0] if e.startswith(NODE_DIR_KEY + " ")] != []
+               for bad in ("node/bin", "/tmp/node/bin", "/opt/example/nowhere/bin", "/opt/a:/opt/b")]
+    return [
+        ("NODE_BIN_DIR: unset or empty, each job's PATH is what it was",
+         (errs0, bool(base), render("") == (errs0, base)), ([], True, True)),
+        ("NODE_BIN_DIR: set, it is first on each job's PATH and the rest is as it was",
+         (errs1, with_node), ([], [node_at + ":" + path for path in base])),
+        ("NODE_BIN_DIR: not one folder, not there, or where any account can write, is a conf error",
+         refused, [True] * 4),
+    ]
+
+
 # Every daemon's command starts here: its credentials from the role account's own env
 # file, and Apple's interpreter by full path (Step 3d says why).
 DAEMON_EXEC = 'set -a; . "$HOME/.stage-e/env"; set +a; exec /usr/bin/python3 '
@@ -6226,13 +6335,13 @@ def _plists(ctx):
     common = DAEMON_EXEC
     return {
         poller_label: PLIST.format(
-            label=poller_label, account=ctx.account, home=home, path=DAEMON_PATH,
+            label=poller_label, account=ctx.account, home=home, path=daemon_path(conf),
             command=(common + '"$HOME/.stage-e/kit/scripts/pipeline_review_poller.py" '
                               '--config "$HOME/.stage-e/poller.json" run'),
             interval=int(conf["POLL_INTERVAL_SECONDS"]),
             log=home + "/.stage-e/poller.log"),
         bounce_label: PLIST.format(
-            label=bounce_label, account=ctx.account, home=home, path=DAEMON_PATH,
+            label=bounce_label, account=ctx.account, home=home, path=daemon_path(conf),
             command=(common + '"$HOME/.stage-e/kit/scripts/pipeline_bounce_local.py" run'),
             interval=int(conf["BOUNCE_INTERVAL_SECONDS"]),
             log=home + "/.stage-e/bounce.log"),
@@ -6240,7 +6349,7 @@ def _plists(ctx):
         # backlog ticket. Isolated state under ~/.stage-e/finding/ (its own
         # heartbeat.json, so no collision with the review poller's).
         finding_label(conf): PLIST.format(
-            label=finding_label(conf), account=ctx.account, home=home, path=DAEMON_PATH,
+            label=finding_label(conf), account=ctx.account, home=home, path=daemon_path(conf),
             command=(common + '"$HOME/.stage-e/kit/scripts/pipeline_finding_poller.py" '
                               'scan --config "$HOME/.stage-e/finding/poller.json"'),
             interval=int(conf["FINDING_INTERVAL_SECONDS"]),
@@ -6253,7 +6362,7 @@ def _catchup_plist(ctx):
     re-prompted once it is older than Linear's retry ladder. Installed only by its own step."""
     conf, home = ctx.conf, ctx.role_home
     return PLIST.format(
-        label=catchup_label(conf), account=ctx.account, home=home, path=DAEMON_PATH,
+        label=catchup_label(conf), account=ctx.account, home=home, path=daemon_path(conf),
         command=(DAEMON_EXEC + '"$HOME/.stage-e/kit/scripts/pipeline_catchup_poller.py" '
                                'run --config "$HOME/.stage-e/catchup/poller.json"'),
         interval=int(conf["CATCHUP_INTERVAL_SECONDS"]),
@@ -6265,7 +6374,7 @@ def _status_plist(ctx):
     by its own step."""
     conf, home = ctx.conf, ctx.role_home
     return PLIST.format(
-        label=status_label(conf), account=ctx.account, home=home, path=DAEMON_PATH,
+        label=status_label(conf), account=ctx.account, home=home, path=daemon_path(conf),
         command=(DAEMON_EXEC + '"$HOME/.stage-e/kit/scripts/pipeline_status_local.py" '
                                'run --config "$HOME/.stage-e/%s"' % STATUS_CONFIG),
         interval=int(conf["STATUS_INTERVAL_SECONDS"]),
@@ -7430,7 +7539,7 @@ def _notifier_watch_note(notifier):
 def _monitor_plist(ctx):
     return PLIST.format(
         label=monitor_label(ctx.conf), account=ctx.account, home=ctx.role_home,
-        path=DAEMON_PATH,
+        path=daemon_path(ctx.conf),
         command=(DAEMON_EXEC + '"$HOME/.stage-e/kit/scripts/%s" run --config '
                                '"$HOME/.stage-e/%s"' % (MONITOR_SCRIPT, MONITOR_CONFIG)),
         interval=int(ctx.conf["MONITOR_INTERVAL_SECONDS"]),
@@ -11359,6 +11468,97 @@ def _selftest_body():
         expect("plists", "/opt/homebrew/bin" in body,
                "%s takes launchd's default PATH, which differs from a terminal's silently"
                % label)
+
+    # -- 15a. NODE_BIN_DIR: the jobs' Node, first on every job's PATH --------
+    # Which Node a machine has is its own fact, so it is a setting and no path
+    # here. Unset, every PATH is DAEMON_PATH byte for byte, so an update of the
+    # kit alone moves no job. Set, it is first on all six, each folder once.
+    cases += 1
+
+    def _six(c):
+        return list(_plists(c).items()) + [("catch-up", _catchup_plist(c)),
+                                            ("status", _status_plist(c)),
+                                            ("monitor", _monitor_plist(c))]
+    path_line = "    <key>PATH</key><string>%s</string>\n"
+    for label, body in _six(ctx8):
+        expect("node-dir", path_line % DAEMON_PATH in body,
+               "%s: with no NODE_BIN_DIR its PATH is no longer DAEMON_PATH" % label)
+    expect("node-dir", [daemon_path(), daemon_path({}), daemon_path({"NODE_BIN_DIR": " "})]
+           == [DAEMON_PATH] * 3, "an empty NODE_BIN_DIR changed the PATH")
+    node_at = "/opt/example/opt/node@22/bin"
+    ctx8n, _f8n = _settled_ctx(dict(conf, NODE_BIN_DIR=node_at + "/"))
+    six = _six(ctx8n)
+    expect("node-dir", len(six) == 6, "six plists are rendered, got %d" % len(six))
+    for label, body in six:
+        expect("node-dir", path_line % (node_at + ":" + DAEMON_PATH) in body,
+               "%s: NODE_BIN_DIR is not first on its PATH" % label)
+    expect("node-dir", daemon_path({"NODE_BIN_DIR": "/usr/local/bin"})
+           == "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+           "a folder already on the path was written twice, or not moved first")
+    expect("node-dir", daemon_path({"NODE_BIN_DIR": node_at},
+                                   first=["/x/claude", "/opt/homebrew/bin", node_at, "/x/claude"])
+           == node_at + ":/x/claude:" + DAEMON_PATH,
+           "an installer's own folders are not after NODE_BIN_DIR, each once")
+    # Its shape: one absolute folder of plain characters, nowhere any account can write.
+    for want, bads in (
+            ("NODE_BIN_DIR must be one absolute folder",
+             ("relative/bin", "~/node/bin", "/opt/a:/opt/b", "/opt/has space/bin", "/", "/opt/../bin",
+              "/opt/./bin", "/opt/..", "/opt/$HOME/bin", "/opt/no\nde/bin", '/opt/"q"/bin', "/opt/<x>/bin",
+              "/opt/a;b/bin")),
+            ("NODE_BIN_DIR is where any account can write",
+             tuple(place + tail for place in NODE_DIR_UNSAFE for tail in ("", "/", "/node/bin")))):
+        for bad in bads:
+            errs = node_dir_errors({"NODE_BIN_DIR": bad})
+            expect("node-dir", len(errs) == 1 and errs[0].startswith(want),
+                   "NODE_BIN_DIR=%r was not refused as %r: %s" % (bad, want, errs))
+    expect("node-dir", len(NODE_DIR_UNSAFE) == 7 and not node_dir_errors({"NODE_BIN_DIR": ""})
+           and [(node_dir_errors({"NODE_BIN_DIR": near}) or [""])[0].startswith("NODE_BIN_DIR names a folder that is not")
+                for near in ("/tmpx/node/bin", "/var/tmpx/node/bin")] == [True, True],
+           "a folder whose name only starts like a shared one was refused as one, or the list of them moved")
+    # What this account can see of the folder. A typed folder that is not there would leave
+    # every job on the Node it had, with nothing to say so; a folder it cannot look into
+    # (another account's own) is no fault.
+    seen_dir = tempfile.mkdtemp(prefix="stage-e-node.")
+    held = os.path.join(seen_dir, "held", "bin")
+    os.makedirs(held)
+    expect("node-dir", node_dir_seen(os.path.join(seen_dir, "nowhere")) == "a folder that is not on this Mac"
+           and node_dir_seen(held) == "a folder that holds no `node`", "a missing folder or a missing node is not said")
+    with open(os.path.join(held, "node"), "w", encoding="utf-8") as fh:
+        fh.write("#!/bin/sh\n")
+    os.chmod(os.path.join(held, "node"), 0o644)
+    expect("node-dir", node_dir_seen(held) == "a folder whose `node` is not a program"
+           and node_dir_seen(os.path.join(held, "node")) == "something that is not a folder",
+           "a node that cannot run, or a file named as the folder, is not said")
+    os.chmod(os.path.join(held, "node"), 0o755)
+    expect("node-dir", node_dir_seen(held) == "", "a folder that holds a node program was refused: %r"
+           % node_dir_seen(held))
+    os.chmod(held, 0o777)
+    expect("node-dir", node_dir_seen(held) == "a folder any account can write to",
+           "a folder any account can write to was taken")
+    os.chmod(held, 0o755)
+    os.chmod(os.path.dirname(held), 0o000)          # another account's own folder, as near as a test gets
+    try:
+        expect("node-dir", node_dir_seen(held) == "", "a folder this account cannot look into was called a fault")
+    finally:
+        os.chmod(os.path.dirname(held), 0o755)
+    # validate_conf carries the rule: a folder any account can write under is refused, a folder
+    # that is not there is refused by name, and one that holds a node passes with its `@`.
+    for value, want in (("/tmp/node/bin", "any account can write"),
+                        ("/opt/example/nowhere/bin", "names a folder that is not on this Mac")):
+        vals, perrs = parse_conf(GOOD_CONF + "NODE_BIN_DIR=%s\n" % value)
+        errs = validate_conf(vals)[1]
+        expect("node-dir", not perrs and len(errs) == 1 and want in errs[0] and value not in errs[0],
+               "validate_conf did not refuse NODE_BIN_DIR=%s: %s" % (value, perrs + errs))
+    real_seen = node_dir_seen
+    globals()["node_dir_seen"] = lambda folder: ""
+    try:
+        vals, perrs = parse_conf(GOOD_CONF + "NODE_BIN_DIR=%s\n" % node_at)
+        cnode, errs = validate_conf(vals)
+    finally:
+        globals()["node_dir_seen"] = real_seen
+    expect("node-dir", not perrs and not errs and cnode["NODE_BIN_DIR"] == node_at
+           and validate_conf(parse_conf(GOOD_CONF)[0])[0]["NODE_BIN_DIR"] == "",
+           "a keg-style folder was refused, or the default is not empty: %s" % (perrs + errs))
 
     # -- 15b. the env probe is REAL shell, run against a real file -----------
     # A shell fragment nobody has executed is a guess about a shell. This runs

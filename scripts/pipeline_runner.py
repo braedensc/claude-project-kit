@@ -260,8 +260,13 @@ DEFAULTS = {
     "session_tools": None,
     "queue_config": None,
     "look_config_dir": None,
+    # The folder that holds the Node a session's commands use, first on every session's PATH. Absent,
+    # the PATH is the adapter's own (the program's folder, then the fixed path), as it always was.
+    "node_bin_dir": None,
     "projects": None,
 }
+# One absolute folder of plain characters, as the installers' own rule for NODE_BIN_DIR has it.
+NODE_DIR_RE = re.compile(r"^(?:/[A-Za-z0-9._@+-]+)+\Z")
 # KIT-708: the acceptance kind's look tool, as its run's mcp.json names it. Its one tool is
 # pipeline_look.TOOL's (the selftest pins the two).
 LOOK_SERVER, LOOK_TOOL = "look", "look_run"
@@ -401,6 +406,12 @@ def load_config(raw):
         bad.append("look_config_dir: must be an absolute path (~/ is this account's home)")
         look_dir = None
     cfg["look_config_dir"] = look_dir
+    node = cfg["node_bin_dir"]
+    if node is not None and not (isinstance(node, str) and NODE_DIR_RE.match(node)
+                                 and not any(part in (".", "..") for part in node.split("/"))):
+        bad.append("node_bin_dir: must be one absolute folder of letters, digits and . _ @ + -, with "
+                   "no `..` and no `/` at its end")
+        cfg["node_bin_dir"] = None
     # KIT-645: the queue's own settings, whose reader and judge approve each code start. Absent is
     # none, and then no code lane may be on.
     if cfg["queue_config"] is not None:
@@ -444,6 +455,9 @@ def load_config(raw):
         for key in ("store_dir", "work_dir", "session_home"):
             if store.inside_git_worktree(_nearest(cfg[key])):
                 bad.append("%s: is inside a git working tree, where a session can write" % key)
+        # First on every session's PATH: a session that could write there could name its own `git`.
+        if cfg["node_bin_dir"] and any(_inside(cfg["node_bin_dir"], cfg[k]) for k in folders):
+            bad.append("node_bin_dir: is in the store, work or home folder, where a session can write")
         if cfg["look_config_dir"]:
             for key in folders:
                 if _inside(cfg["look_config_dir"], cfg[key]) or _inside(cfg[key], cfg["look_config_dir"]):
@@ -1105,7 +1119,8 @@ def session_run(cfg, proj, workspace, rdir, tmpdir, pins, pin, session_id, resum
             "store": os.path.realpath(cfg["store_dir"]), "pins": pins, "pin": pin or "",
             "home": os.path.realpath(cfg["session_home"]), "keys": keys, "engine": ENGINE,
             "hosts": list(proj["allowed_hosts"]), "session_id": session_id, "resume": resume,
-            "budget": budget, "extra_allowed": list(extra_allowed or [])}
+            "budget": budget, "extra_allowed": list(extra_allowed or []),
+            "node_bin_dir": cfg.get("node_bin_dir")}
 
 
 def settings_doc(kind, run):
@@ -2695,6 +2710,29 @@ def _selftest():  # noqa: C901  (one battery, read top to bottom)
                  "push_token_file: is inside a git working tree, where it could be committed")):
             _, got = load_config(dict(raw, **change))
             expect("settings: %s is refused" % name, got[:1], [want])
+        # The Node a session's commands use: one folder, first on every session's PATH. Absent, a run's
+        # facts name none and the PATH is the adapter's own.
+        node_at = "/opt/example/opt/node@22/bin"
+        for name, value, want in (
+                ("a node folder by a relative path", "node/bin", "node_bin_dir: must be one absolute folder"),
+                ("two node folders", "/opt/a:/opt/b", "node_bin_dir: must be one absolute folder"),
+                ("a node folder with `..` in it", "/opt/x/../bin", "node_bin_dir: must be one absolute folder"),
+                ("a node folder that is not text", 7, "node_bin_dir: must be one absolute folder"),
+                ("a node folder in the work folder", os.path.join(tmp, "state", "work", "node", "bin"),
+                 "node_bin_dir: is in the store, work or home folder, where a session can write"),
+                ("a node folder in the sessions' home", os.path.join(tmp, "state", "home", "bin"),
+                 "node_bin_dir: is in the store, work or home folder, where a session can write")):
+            _, got = load_config(dict(raw, node_bin_dir=value))
+            expect("settings: %s is refused" % name, [g[:len(want)] for g in got[:1]], [want])
+        node_cfg, node_bad = load_config(dict(raw, node_bin_dir=node_at))
+        plain_cfg, plain_bad = load_config(raw)
+        facts = lambda c: session_run(c, c["projects"]["app"], "/w", tmp, tmp, "/p", "", "s", False, {})  # noqa: E731
+        expect("settings: a node folder is taken, and absent it is none",
+               (node_bad, node_cfg["node_bin_dir"], plain_bad, plain_cfg["node_bin_dir"]), ([], node_at, [], None))
+        expect("a run's facts carry the node folder, first on the session's PATH; with none the PATH is as it was",
+               (child_env("review", facts(node_cfg), "t")["PATH"].split(":")[0],
+                child_env("review", facts(plain_cfg), "t")["PATH"]),
+               (node_at, harness.search_path(plain_cfg["claude_bin"])))
         expect("KIT-708: with every acceptance lane off, the look tool's folder is not needed",
                load_config(dict(raw, look_config_dir=None, projects={"app": dict(
                    raw["projects"]["app"], lanes=dict(raw["projects"]["app"]["lanes"], acceptance=False))}))[1],

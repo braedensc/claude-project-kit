@@ -219,6 +219,8 @@ from pipeline_stage_e_setup import (  # noqa: E402
 from pipeline_stage_e_setup import (  # noqa: E402
     CONFIG_BACKUP_SH, _reconcile_entries_py, credential_home_problem,
     SudoSession, NoPrivilege)
+# The PATH a job is given, and the one rule for NODE_BIN_DIR, are the review installer's too.
+from pipeline_stage_e_setup import daemon_path, node_dir_errors  # noqa: E402
 # The one definition of a planning entry's name, a planning ticket, and a routing note:
 # the job, this installer and the Stage E jobs all read it.
 import pipeline_machine_tickets as machine  # noqa: E402
@@ -623,13 +625,16 @@ OPTIONAL_CONF_KEYS = {
                        "repository plans on the runner only while the runner's own "
                        "`lanes.plan` is on for its project. Empty (the default): every "
                        "repository plans on the old dispatcher",
+    "NODE_BIN_DIR": "the folder that holds the `node` the jobs use, first on the planner job's "
+                    "PATH: one absolute folder, the same one every part's settings file names. "
+                    "Empty (the default): the job's PATH stays as it is",
 }
 CONF_DEFAULTS = {"PLAN_IT_STATE": "Plan it", "POLL_INTERVAL_SECONDS": "300",
                  "GITHUB_TOKEN_ENV": "", "MAX_RUNS_PER_DAY": "10",
                  "ROUTING_WAIT_SECONDS": "120", "DISPATCHER_PORT": "3456",
                  "DISPATCHER_ROUTER_FILE": "", "LINEAR_KEY_FILE": ".stage-a/env",
                  "TICKET_MODEL": "", "HOLD_FILE": "", "AUTO_REPLAN": "no", "AUTO_REPLAN_TRIES": "2",
-                 "AUTO_REPLAN_PER_DAY": "20", "RUNNER_SETTINGS": ""}
+                 "AUTO_REPLAN_PER_DAY": "20", "RUNNER_SETTINGS": "", "NODE_BIN_DIR": ""}
 # A path under the role account's home: relative, plain characters, no `..`. It travels
 # into a shell fragment run as that account, so its shape is the whole safety.
 KEY_FILE_RE = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_.-]*(/[A-Za-z0-9_.][A-Za-z0-9_.-]*)*$")
@@ -774,6 +779,7 @@ def validate_conf(conf):
     runner = conf.get("RUNNER_SETTINGS", "")
     if runner and not (os.path.isabs(runner) or runner.startswith("~/")):
         errors.append("RUNNER_SETTINGS must be an absolute path, or start with ~/, or be empty")
+    errors.extend(node_dir_errors(conf))
     for key in conf:
         if key not in CONF_KEYS and key not in OPTIONAL_CONF_KEYS:
             errors.append("unknown key %s — a misspelled key is read as missing" % key)
@@ -1987,8 +1993,8 @@ ROLE_LOG = ".stage-a/poller.log"
 ROLE_HEARTBEAT = ROLE_STATE_DIR + "/heartbeat.json"
 
 # launchd's own default PATH carries no package-manager prefix, so a daemon would
-# silently take a different `git` from the one a terminal measures.
-DAEMON_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# silently take a different `git` from the one a terminal measures. The job's PATH is the
+# review installer's own (`daemon_path`): its DAEMON_PATH, with NODE_BIN_DIR first when set.
 def daemon_exec(conf):
     """The shell prefix the job runs its interpreter with: credentials from the role
     account's own env file, and Apple's interpreter by full path.
@@ -2051,7 +2057,7 @@ def job_plist(ctx):
     home = ctx.role_home
     return PLIST.format(
         label=ctx.conf["JOB_LABEL"], account=ctx.conf["ROLE_ACCOUNT"], home=home,
-        path=DAEMON_PATH,
+        path=daemon_path(ctx.conf),
         command=_xml(daemon_exec(ctx.conf) + '"$HOME/%s/scripts/pipeline_plan_poller.py" run '
                      '--config "$HOME/%s"' % (ROLE_KIT_DIR, ROLE_POLLER_CONFIG)),
         interval=int(conf_value(ctx.conf, "POLL_INTERVAL_SECONDS")),
@@ -8038,6 +8044,23 @@ def _selftest_review_fixes(check, tmp):
     jc._out = []
     step_preflight(jc, True)
     check("job-installed-disabled", "<key>Disabled</key><true/>" in job_plist(jc), True)
+    # NODE_BIN_DIR (the review installer's own rule, imported): unset, the job's PATH is that
+    # installer's DAEMON_PATH byte for byte; set, the folder is first on it; a folder that is not
+    # one, or is where any account can write, is a conf error with the rest.
+    import pipeline_stage_e_setup as _se
+    path_line = "<key>PATH</key><string>%s</string>"
+    node_at = "/opt/example/opt/node@22/bin"
+    jc.conf = dict(jc.conf, NODE_BIN_DIR=node_at)
+    with_node = job_plist(jc)
+    jc.conf = dict((k, v) for k, v in jc.conf.items() if k != "NODE_BIN_DIR")
+    check("job-path-is-the-review-installers",
+          (path_line % _se.DAEMON_PATH in job_plist(jc), path_line % (node_at + ":" + _se.DAEMON_PATH) in with_node),
+          (True, True))
+    check("node-dir-refused-in-the-conf",
+          [[e for e in validate_conf(dict(GOOD_CONF, NODE_BIN_DIR=bad)) if e.startswith("NODE_BIN_DIR ")] != []
+           for bad in ("relative/bin", "/tmp/node/bin", "/opt/example/nowhere/bin", "/opt/a:/opt/b")],
+          [True] * 4)
+    check("node-dir-empty-is-no-fault", validate_conf(dict(GOOD_CONF, NODE_BIN_DIR="")), validate_conf(GOOD_CONF))
     seen = []
     h = Host()
     h._launchctl = lambda argv: (seen.append(argv), (True, ""))[1]

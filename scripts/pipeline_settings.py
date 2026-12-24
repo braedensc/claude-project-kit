@@ -164,6 +164,8 @@ MAP = (
     ("HEALTH_WATCH_INTERVAL_SECONDS", "how often the health check runs, in seconds",
      "update:WATCH_INTERVAL_SECONDS stage-e"),
     ("SPRINT_PLAN_FILE", "the sprint plan's file", "queue bridge:STANDUP_SPRINT_PLAN_FILE"),
+    ("NODE_BIN_DIR", "the folder that holds the node, npm and npx the jobs use, first on each job's PATH",
+     "stage-e stage-a acceptance bridge notifier queue sweep runner update conflict-waker"),
 )
 SHARED_NAMES = tuple(name for name, _what, _to in MAP)
 

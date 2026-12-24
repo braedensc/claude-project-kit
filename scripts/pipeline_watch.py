@@ -129,8 +129,9 @@ THE INSTALLER, FOR A PROGRAM (KIT-869; the notifier installer's shape, KIT-850).
 person's: it shows a pass and asks for a typed yes. The one command runs these two instead:
     pipeline_watch.py check --conf update.conf
         Measures the two steps as `apply` would see them and changes, records and asks nothing:
-        `job`, the LaunchAgent file names this kit, this settings file and this interval; `enable`,
-        launchd holds the job, running that command. Prints ONE JSON document of rows on stdout
+        `job`, the LaunchAgent file names this kit, this settings file and this interval, and its
+        PATH starts with the settings' NODE_BIN_DIR when one is set; `enable`, launchd holds the
+        job, running that command, from a file this run did not just write. Prints ONE JSON document of rows on stdout
         (`watch-setup-rows/1`: each step, its outcome word, its detail); every word goes to stderr.
     <answers> | pipeline_watch.py apply --conf update.conf
         Takes its answers through a PIPE, never a terminal, a file or an argument:
@@ -1459,13 +1460,22 @@ def agent_plist(conf, python, kit, path_env, home):
     }
 
 
-def _path_env():
-    dirs = []
+def _path_env(conf=None):
+    """The job's PATH: NODE_BIN_DIR when update.conf sets it, then the folder each tool is found in
+    now, then the system's. A tool's folder can hold another Node (Homebrew's main folder does), and
+    the first `npm` on the PATH is the one the job runs, so the named folder goes ahead of them all."""
+    dirs = [d for d in [pu.se.node_dir(conf)] if d]
     for tool in ("brew", "gh", "npm", "git", "claude"):     # claude: the waker's sandbox check (KIT-829)
         found = shutil.which(tool)
         if found and os.path.dirname(found) not in dirs:
             dirs.append(os.path.dirname(found))
     return ":".join(dirs + ["/usr/bin", "/bin", "/usr/sbin", "/sbin"])
+
+
+def wanted_plist(env, conf):
+    """The job's plist as this Mac would write it now: `install` writes it, and `check` and `apply`
+    compare the installed one with it."""
+    return agent_plist(conf, sys.executable, KIT, _path_env(conf), _home(env))
 
 
 INSTALL_WHY = ("It loads or removes a job that runs as you every hour; a session\n"
@@ -1564,7 +1574,7 @@ def install(env, conf, uninstall_only=False):
         return EX_OK
     say("A dry pass first, so you see what the job will report. It sends nothing:")
     rehearse(env, conf)
-    doc = agent_plist(conf, sys.executable, KIT, _path_env(), _home(env))
+    doc = wanted_plist(env, conf)
     say("")
     say("The job: %s every %ds, as you, from %s" % (label, doc["StartInterval"], KIT))
     say("  it runs `pipeline_watch.py run`, logs to %s, and changes nothing it reports on." % doc["StandardOutPath"])
@@ -1623,12 +1633,13 @@ class Setup(object):
         self.domain = "gui/%d" % os.getuid()
         self.target = "%s/%s" % (self.domain, self.label)
         self.plist = os.path.join(_home(env), "Library", "LaunchAgents", self.label + ".plist")
-        self.want = agent_plist(conf, sys.executable, KIT, _path_env(), _home(env))
+        self.want = wanted_plist(env, conf)
         self.again = "python3 scripts/pipeline_watch.py --conf %s install" % conf["__source__"]
         self.row_cards = {}
         self.ceiling, self.ceiling_why = None, "it was not read"
         self.first_pass = None              # (alerts, the counting pass's exit)
         self.left_off = None                # the one line that says why the job stays off
+        self.rewrote = False                # `job` wrote the file in this run: launchd holds the one before
 
 
 def alerts(n):
@@ -1643,6 +1654,18 @@ def drift(args, interval, sx):
         return "it runs another kit's pass or another settings file"
     if interval != sx.want["StartInterval"]:
         return "it runs every %s s, and the settings say %d s" % (interval, sx.want["StartInterval"])
+    return None
+
+
+def node_drift(have, sx):
+    """What the job file's PATH lacks of the settings' NODE_BIN_DIR, in words, or None. Only that
+    folder is compared: the rest of the PATH is the folders this shell found its tools in, which
+    differ from one shell to the next and say nothing about the settings."""
+    want = pu.se.node_dir(sx.conf)
+    env = have.get("EnvironmentVariables")
+    path = env.get("PATH") if isinstance(env, dict) else None
+    if want and (not isinstance(path, str) or path.split(":")[0] != want):
+        return "its PATH does not start with NODE_BIN_DIR, the folder the settings name for the jobs' Node"
     return None
 
 
@@ -1762,8 +1785,8 @@ def step_job(sx):
     Written while the job is off, its label is disabled in the same step, so a login cannot start
     it. A loaded job is left as it is: the next step compares what launchd holds."""
     have = job_file(sx)
-    why = "there is none" if have is None else drift(have.get("ProgramArguments"),
-                                                     have.get("StartInterval"), sx)
+    why = "there is none" if have is None else (drift(have.get("ProgramArguments"), have.get("StartInterval"), sx)
+                                                or node_drift(have, sx))
     if not why:
         return ALREADY_DONE, "%s runs this kit's pass every %d s" % (sx.plist, sx.want["StartInterval"])
     if not sx.apply_it:
@@ -1773,6 +1796,7 @@ def step_job(sx):
     with open(sx.plist, "rb") as fh:
         if plistlib.load(fh) != sx.want:
             raise pu.UpdateError("%s was written, and reading it back does not match" % sx.plist)
+    sx.rewrote = True
     if job_loaded(sx)[0]:
         return DONE, ("wrote %s (%s). The job is loaded: the next step compares what launchd holds "
                       "with it" % (sx.plist, why))
@@ -1792,7 +1816,10 @@ def step_enable(sx):
     if not running or running["arguments"] is None:
         raise Row(NOT_MEASURED, "launchd holds %s, and its print names no arguments, so whether it "
                                 "runs this kit's pass is not known" % sx.target)
-    why = held_drift(running, sx)
+    # launchd keeps the job it loaded, its PATH included, until it is loaded again: a file this
+    # run just wrote is not yet the one it holds, whatever its command and interval say.
+    why = held_drift(running, sx) or (
+        "its job file was written again in this run, and launchd still holds the one before" if sx.rewrote else None)
     if not why:
         return ALREADY_DONE, ("launchd holds %s, running this kit's pass every %d s"
                               % (sx.target, sx.want["StartInterval"]))
@@ -3704,6 +3731,22 @@ def selftest():
               parsed in (EX_OK, EX_FIRING, EX_UNKNOWN), True)
         check("the job's PATH ends with the system directories",
               doc["EnvironmentVariables"]["PATH"].endswith("/usr/bin:/bin:/usr/sbin:/sbin"), True)
+        # NODE_BIN_DIR (the Stage E installer's own rule, by this installer's own route): first on the
+        # job's PATH, ahead of every tool's folder, any of which can hold another Node. Unset, the PATH is
+        # what it was.
+        def node_paths(value):
+            values = dict((k, v) for k, v in c.items() if not k.startswith("__"))
+            if value is not None:
+                values["NODE_BIN_DIR"] = value
+            conf_n, errs = pu.validate_conf(values)
+            conf_n["__source__"] = c["__source__"]
+            return ([e for e in errs if e.startswith("NODE_BIN_DIR")],
+                    [wanted_plist(env, conf_n)["EnvironmentVariables"]["PATH"]])
+        for name, got, want in pu.se.node_dir_cases(node_paths):
+            check("the job's PATH: " + name, got, want)
+        check("the job's PATH with no NODE_BIN_DIR is the one install wrote",
+              _path_env(c) == _path_env() == doc["EnvironmentVariables"]["PATH"]
+              == wanted_plist(env, c)["EnvironmentVariables"]["PATH"], True)
         # launchd runs the job from `/`, so the settings path it is given must be absolute
         # however `--conf` was typed (KIT-247).
         with open(os.path.join(home, "watch-rel.conf"), "w", encoding="utf-8") as fh:
@@ -4064,6 +4107,37 @@ def _kit869(check, conf, make_env, FakeGitHub, home, kit, real_say):
     check("apply: the pass that counted sent and wrote nothing",
           (any(a[:3] == ["gh", "workflow", "run"] for a in env_.runner.ran),
            os.path.exists(os.path.join(h, "status.json"))), (False, False))
+    # NODE_BIN_DIR set under a job that is on: its command and interval are the same, so only its PATH
+    # says it is behind. `check` says so, `apply` writes the file and loads the job again, because
+    # launchd keeps the PATH it loaded.
+    node_at, held_before = "/opt/example/opt/node@22/bin", dict(env_.runner.held)
+
+    def set_node(value):
+        with open(path, encoding="utf-8") as fh:
+            lines = [ln for ln in fh.read().splitlines() if not ln.startswith("NODE_BIN_DIR=")]
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines + ["NODE_BIN_DIR=" + value]) + "\n")
+    set_node(node_at)
+    real_seen, pu.se.node_dir_seen = pu.se.node_dir_seen, lambda folder: ""     # the example's folder is on no machine
+    try:
+        code, doc, _o, _e = run(env_, ["check", "--conf", path])
+        check("check: a job whose PATH lacks the settings' NODE_BIN_DIR is work, said by name, and nothing is changed",
+              (code, rows(doc), "NODE_BIN_DIR" in details(doc)["job"], env_.runner.held == held_before),
+              (EX_WAITING, {"job": WOULD_CHANGE, "enable": ALREADY_DONE}, True, True))
+        before = len(env_.runner.writes)
+        code, doc, _o, _e = apply_(env_, path)
+        with open(plist_of(h), "rb") as fh:
+            written = plistlib.load(fh)
+        check("apply: it writes the folder first on the job's PATH and loads the job again, so launchd holds it",
+              (code, rows(doc), written["EnvironmentVariables"]["PATH"].split(":")[0],
+               env_.runner.held["EnvironmentVariables"]["PATH"].split(":")[0],
+               launchctl_writes(env_, before), "written again in this run" in details(doc)["enable"]),
+              (EX_OK, {"job": DONE, "enable": DONE}, node_at, node_at, ["bootout", "enable", "bootstrap"], True))
+        code, doc, _o, _e = run(env_, ["check", "--conf", path])
+        check("check: and then it is up to date", (code, rows(doc)), (EX_OK, {"job": ALREADY_DONE, "enable": ALREADY_DONE}))
+    finally:
+        pu.se.node_dir_seen = real_seen
+    set_node("")
     code, doc, _o, _e = run(env_, ["check", "--conf", path])
     check("check: after it, every row holds: exit 0", (code, rows(doc)),
           (EX_OK, {"job": ALREADY_DONE, "enable": ALREADY_DONE}))

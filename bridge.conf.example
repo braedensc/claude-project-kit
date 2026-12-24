@@ -282,3 +282,10 @@ TURN_BIN=/opt/homebrew/bin/claude
 #PUSH_MODE=no
 #PUSH_JOB_LABEL=com.example.bridge-push
 #PUSH_TOKEN_ENV=BRIDGE_PUSH_APP_TOKEN
+
+# The folder that holds the `node`, `npm` and `npx` the jobs use. Set, it goes first on this job's
+# PATH and the always-on job's. Give every part's settings file the same folder, or type it once
+# under [shared] in the settings folder (docs/SETTINGS.md). One absolute folder the role account
+# can read, with a `node` in it, and not one any account can write to. Unset: the PATH stays as it
+# is. Example: NODE_BIN_DIR=/opt/homebrew/opt/node@22/bin
+#NODE_BIN_DIR=
