@@ -1566,12 +1566,20 @@ def _marker_scrub_block(cmd):
 # `corepack <tool>` are followed. The directory an `npx` runs in is the payload's `cwd`
 # moved by each literal `cd` on the line.
 #
+# `--help` or `-h` allows a command only among the tool's own options, before the first
+# word that is not an option: `npm install --help` prints help and runs nothing. After
+# that word the flag belongs to what the command runs, so `npx cowsay --help` and
+# `uvx ruff --help` still fetch a package and run it, and are judged like any other.
+#
 # Advisory, like every Bash pattern guard (docs/SECURITY.md). These get past it: a tool
-# named by a variable, an install inside a script or a package.json script, a value
-# flag this table does not know placed before the subcommand, and a lockfile entry
-# written by hand and then installed with `npm ci`. It makes the ordinary path visible
-# and the owner's. The layers that hold are review of the lockfile diff, CI's own clean
-# install, `ignore-scripts`, and a sandbox with a network allowlist.
+# named by a variable (`$PM install x`; a variable in its path alone does not hide it,
+# `$DIR/npm install x` is judged), an install inside a script or a package.json script, a value
+# flag this table does not know placed before the subcommand, a tool or a subcommand
+# this table does not list (`pip download`, `go run pkg@version`, `deno run <url>`, a
+# system package manager such as `apt-get`), and a lockfile entry written by hand and
+# then installed with `npm ci`. It makes the ordinary path visible and the owner's. The
+# layers that hold are review of the lockfile diff, CI's own clean install,
+# `ignore-scripts`, and a sandbox with a network allowlist.
 INSTALL_GUARD_ON = True     # a project whose sessions may add packages sets this False
 INSTALL_HELP = (
     "🔒 Blocked: `{what}` {why}. An install runs other people's code as this account, "
@@ -1599,8 +1607,9 @@ _EXEC_ALLOWED = ("`npx --no <tool>` (it never downloads), a tool `npm ci` has in
                  "in this project, or the tool run by its own name")
 _NPM_INSTALL = ("install", "i", "add", "in", "ins", "inst", "insta", "instal",
                 "isnt", "isnta", "isntal", "isntall")
-_EXEC_VALUE_FLAGS = ("-p", "--package", "-c", "--call", "-w", "--workspace", "--prefix",
-                     "--registry", "--cache", "--userconfig")
+_EXEC_VALUE_FLAGS = ("-c", "--call", "-w", "--workspace", "--prefix", "--registry",
+                     "--cache", "--userconfig")
+_HELP_FLAGS = ("--help", "-h")
 # Per tool: `subs` maps a subcommand to its rule, or to a dict of the next word's rules
 # ("" = no further word). A subcommand that is not listed is allowed. Rules:
 #   ("install", flags)       blocked unless one of `flags` is given
@@ -1609,7 +1618,6 @@ _EXEC_VALUE_FLAGS = ("-p", "--package", "-c", "--call", "-w", "--workspace", "--
 #   ("operand", why)         blocked when a word follows (`npm init <initializer>`)
 #   ("has", text, why)       blocked when a word contains `text` (`go install x@v`)
 #   ("flag", flags, why)     blocked when one of `flags` comes before the first word
-#   "allow"                  allowed (inside a dict whose "" rule blocks)
 _PKG_TOOLS = {
     "npm": {
         "allowed": "`npm ci` (it installs exactly what the lockfile pins)",
@@ -1698,8 +1706,7 @@ _PKG_TOOLS = {
         "allowed": _NOTHING_ALLOWED,
         "subs": {"install": ("always", "system"), "reinstall": ("always", "system"),
                  "upgrade": ("always", "system"), "tap": ("always", "system"),
-                 "bundle": {"": ("always", "system"), "install": ("always", "system"),
-                            "check": "allow", "list": "allow", "dump": "allow"}},
+                 "bundle": {"": ("always", "system"), "install": ("always", "system")}},
     },
     "gem": {
         "allowed": _NOTHING_ALLOWED,
@@ -1745,16 +1752,26 @@ def _has_flag(words, flags):
 
 def _operand_index(words, start, value_flags=()):
     """Index of the first word from `start` that is not an option or an option's
-    value, or None. `--` ends the options."""
+    value, or None."""
     j = start
     while j < len(words):
         t = words[j][0]
-        if t == "--":
-            return j + 1 if j + 1 < len(words) else None
-        if not t.startswith("-") or t == "-":
+        if not t.startswith("-"):
             return j
-        j += 2 if (t in value_flags and "=" not in t) else 1
+        j += 2 if t in value_flags else 1
     return None
+
+
+def _own_help(words):
+    """True when `--help` or `-h` is among the options before the first word that is not
+    an option: the tool prints its help and runs nothing. After that word the flag
+    belongs to whatever the command runs."""
+    for t, _ in words:
+        if not t.startswith("-"):
+            return False
+        if t in _HELP_FLAGS:
+            return True
+    return False
 
 
 def _project_has_tool(name, here):
@@ -1763,12 +1780,15 @@ def _project_has_tool(name, here):
     is none of those, so running it would fetch it. None when `here` is unknown."""
     if name.startswith((".", "/", "~")):
         return True                           # a path: a local file, nothing is fetched
-    if not name or "@" in name[1:] or ":" in name:
-        return False                          # name@version, a URL, a git spec: fetched
+    if not name or "@" in name.lstrip("@"):
+        return False                          # nothing named, or name@version: asks the registry
+    scope, slash, sub = name.partition("/")
+    if slash and not (scope.startswith("@") and "/" not in sub):
+        return False                          # owner/repo, a URL, a git spec: npm fetches it
     if not here:
         return None
     d = here
-    for _ in range(40):
+    while True:
         mods = os.path.join(d, "node_modules")
         if (os.path.exists(os.path.join(mods, ".bin", name))
                 or os.path.isfile(os.path.join(mods, name, "package.json"))):
@@ -1784,9 +1804,8 @@ def _project_has_tool(name, here):
             pass
         up = os.path.dirname(d)
         if up == d:
-            break
+            return False
         d = up
-    return False
 
 
 def _exec_why(after, here):
@@ -1795,30 +1814,19 @@ def _exec_why(after, here):
     named, j, picked = [], 0, False
     while j < len(after):
         t, dyn = after[j]
-        if t == "--":
-            j += 1
-            break
-        if not t.startswith("-") or t == "-":
+        if not t.startswith("-"):
             break
         if t in ("--no", "--no-install"):
             return None                       # never downloads
         flag, eq, val = t.partition("=")
-        if flag in ("-p", "--package"):
+        if flag in ("-p", "--package"):       # the package to fetch: `-p x`, `--package=x`
             picked = True
-            if eq:
-                named.append((val, dyn))
-                j += 1
-            elif j + 1 < len(after):
-                named.append(after[j + 1])
-                j += 2
-            else:
-                return ("dynamic", "")
-            continue
-        j += 2 if (not eq and flag in _EXEC_VALUE_FLAGS) else 1
+            named.extend([(val, dyn)] if eq else after[j + 1:j + 2])
+            j += 1 if eq else 2
+        else:
+            j += 2 if (flag in _EXEC_VALUE_FLAGS and not eq) else 1
     if not picked:
-        if j >= len(after):
-            return None                       # `npx --version`, `npx -c '…'`: names nothing
-        named.append(after[j])
+        named.extend(after[j:j + 1])          # the word it runs; none for `npx --version`
     for text, dyn in named:
         if dyn:
             return ("dynamic", "")
@@ -1830,46 +1838,45 @@ def _exec_why(after, here):
     return None
 
 
-def _install_verdict(head, rest, here, depth=0):
+def _install_verdict(head, rest, here):
     """(what, why, allowed) when the simple command `head rest…` installs or fetches a
     package in a form no lockfile pins, else None. `rest` is its (text, dynamic) words."""
     if _PYTHON_WORD_RE.match(head):           # python -m pip install …
         m = 0
-        while m < len(rest) and rest[m][0].startswith("-") and rest[m][0] != "-":
-            a = rest[m][0]
-            if a.startswith("-m"):
-                mod = a[2:] or (rest[m + 1][0] if m + 1 < len(rest) else "")
-                tail = rest[m + (1 if a[2:] else 2):]
-                if mod in _PY_PKG_MODULES and depth < 2:
-                    return _install_verdict(mod, tail, here, depth + 1)
-                return None
-            if not a.startswith("--") and "c" in a[1:]:
-                return None                   # -c code
-            m += 2 if a in ("-W", "-X") else 1
+        while m < len(rest) and rest[m][0].startswith("-"):
+            a, step = rest[m][0], 1
+            for n, ch in enumerate(a[1:], 2):  # short options in one word: -Im, -mpip, -Wx
+                if ch == "m":                 # the module to run: the rest of the word, or the next
+                    mod = a[n:] or next((w[0] for w in rest[m + 1:]), None)
+                    tail = rest[m + (1 if a[n:] else 2):]
+                    return _install_verdict(mod, tail, here) if mod in _PY_PKG_MODULES else None
+                if ch in ("W", "X"):          # takes a value: the rest of the word, or the next
+                    step = 1 if a[n:] else 2
+                    break
+            m += step
         return None
-    if head == "corepack":
-        if rest and not rest[0][1] and rest[0][0] in _COREPACK_TOOLS and depth < 2:
-            return _install_verdict(rest[0][0], rest[1:], here, depth + 1)
-        return None
+    if head == "corepack":                    # corepack pnpm add …
+        first = next((w[0] for w in rest), None)
+        return _install_verdict(first, rest[1:], here) if first in _COREPACK_TOOLS else None
     tool = _pkg_tool(head)
     if tool is None:
         return None
     spec = _PKG_TOOLS[tool]
-    if _has_flag(rest, ("--help", "-h")):
-        return None                           # prints help and exits
     if spec.get("exec"):
         hit = _exec_why(rest, here)
         return ((tool + " " + hit[1]).strip(), hit[0], spec["allowed"]) if hit else None
     if spec.get("always"):
-        return (tool, spec["always"], spec["allowed"])
+        return None if _own_help(rest) else (tool, spec["always"], spec["allowed"])
     rules, at, shown, value_flags = spec["subs"], 0, tool, spec.get("value_flags", ())
     while True:
         j = _operand_index(rest, at, value_flags)
+        if _has_flag(rest[at:j] if j is not None else rest[at:], _HELP_FLAGS):
+            return None                       # the tool's own help: it runs nothing
         if j is not None and rest[j][1]:
             return (shown + " …", "dynamic", spec["allowed"])
         key = rest[j][0] if j is not None else ""
         rule = rules.get(key)
-        if rule is None or rule == "allow":
+        if rule is None:
             return None
         if key:
             shown += " " + key
@@ -1878,6 +1885,8 @@ def _install_verdict(head, rest, here, depth=0):
             break
         rules, value_flags = rule, ()
     after = rest[at:]
+    if _own_help(after):
+        return None                           # `npm install --help`: the subcommand's own help
     kind = rule[0]
     if kind == "exec":
         hit = _exec_why(after, here)
@@ -1907,17 +1916,13 @@ def _install_block(cmd, cwd):
         k = _run_word_index(texts)
         if k is None:
             continue
-        head = texts[k].rsplit("/", 1)[-1]
+        head = os.path.basename(texts[k])     # `/opt/bin/npm` and `$DIR/npm` are npm
         if head in ("cd", "pushd"):
             arg = next((w for w in words[k + 1:] if not w[0].startswith("-")), None)
             here = None if arg is None or arg[1] else _expand_path(arg[0], here)
-            continue
-        if words[k][1]:
-            continue                          # a tool named by a variable is not judged
-        if any(t.rsplit("/", 1)[-1] in ("command", "builtin") for t in texts[:k]) and any(
-                t.startswith("-") and ("v" in t or "V" in t) for t in texts[:k]):
-            continue                          # `command -v npm` looks a tool up, runs nothing
-        verdict = _install_verdict(head, words[k + 1:], here)
+        # `command -v npm` looks a tool up and runs nothing.
+        looked_up = "command" in texts[:k] and any(t in ("-v", "-V") for t in texts[:k])
+        verdict = None if looked_up else _install_verdict(head, words[k + 1:], here)
         if verdict:
             what, why, allowed = verdict
             return INSTALL_HELP.format(what=what[:60], why=_INSTALL_WHY[why], allowed=allowed)

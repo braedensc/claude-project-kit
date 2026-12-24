@@ -566,8 +566,9 @@ Stop hook between them:
      runs other people's code as the owner's account, so which code arrives is the
      owner's decision, like a merge: the block says to print the command for the
      owner. A grep, an echo or a commit message that only names an install passes.
-     Advisory: a tool named by a variable, an install inside a script, and a lockfile
-     entry written by hand get through. What holds is review of the lockfile diff,
+     Advisory: a tool named by a variable, an install inside a script, a tool the
+     hook's table does not list, and a lockfile entry written by hand get through.
+     What holds is review of the lockfile diff,
      CI's own clean install, `ignore-scripts` and the sandbox's network allowlist.
    - **Pipeline guards** (`docs/PIPELINE-CONTRACT.md`) — six more blocks that exist
      **only** when a project opted into the agentic delivery pipeline. The single

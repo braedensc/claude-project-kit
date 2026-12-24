@@ -2078,14 +2078,17 @@ def main():
     stack_hooks = {s: make_stack_repo(s) for s in STACK_SCENARIOS}
 
     # Install guard: a project that already has one tool (node_modules/.bin/vitest), one
-    # package with no command link (node_modules/@scope/kit), a command of its own
-    # (package.json "bin") and a folder below its root. `in_app` runs a command there.
+    # package with no command link (node_modules/@scope/kit), two folders inside installed
+    # packages that hold a package.json of their own (node_modules/vitest/dist and
+    # node_modules/@scope/kit/dist), a name and a command of its own (package.json "name"
+    # and "bin") and a folder below its root. `in_app` runs a command there.
     tools_root = os.path.realpath(tempfile.mkdtemp(prefix="hook-battery-tools-"))
     os.makedirs(os.path.join(tools_root, "node_modules", ".bin"))
     open(os.path.join(tools_root, "node_modules", ".bin", "vitest"), "w").close()
-    os.makedirs(os.path.join(tools_root, "node_modules", "@scope", "kit"))
-    with open(os.path.join(tools_root, "node_modules", "@scope", "kit", "package.json"), "w") as _fh:
-        _fh.write("{}")
+    for _pkg in (("@scope", "kit"), ("vitest", "dist"), ("@scope", "kit", "dist")):
+        os.makedirs(os.path.join(tools_root, "node_modules", *_pkg))
+        with open(os.path.join(tools_root, "node_modules", *_pkg, "package.json"), "w") as _fh:
+            _fh.write("{}")
     with open(os.path.join(tools_root, "package.json"), "w") as _fh:
         json.dump({"name": "battery-app", "bin": {"battery-cli": "cli.js"}}, _fh)
     os.makedirs(os.path.join(tools_root, "packages", "web"))
@@ -2930,6 +2933,12 @@ def main():
             "deno add jsr:@std/path",
             "deno install",
             "npx vitest run",                                # no directory known: cannot tell
+            # A help flag AFTER the word a fetch-and-run command names is that tool's own
+            # flag: the package is still fetched and run.
+            "uvx ruff --help",
+            "pipx run cowsay --help",
+            "pnpm dlx cowsay -h",
+            "uv run --with rich python x.py --help",
         )],
         *[("install guard: `%s` allowed" % c, bash(c), ALLOW, HOOK) for c in (
             "npm ci",
@@ -2950,6 +2959,16 @@ def main():
             "npm config get ignore-scripts",
             "npm --version",
             "npm install --help",
+            # A help flag among the tool's OWN options prints help and runs nothing.
+            "npm --help install",
+            "npm audit fix --help",
+            "pip install -h",
+            "yarn --help",
+            "uvx --help",
+            "pnpm dlx --help",
+            "brew install --help",
+            "brew bundle --help",
+            "npx --help",
             "pnpm install --frozen-lockfile",
             "pnpm run build",
             "pnpm exec vitest run",
@@ -3011,6 +3030,11 @@ def main():
             "npm exec -- cowsay",
             "bunx cowsay",
             'cd "$DIR" && npx vitest run',                   # a directory the hook cannot read
+            "npx cowsay --help",                             # the flag is cowsay's: still fetched
+            "npx cowsay -h",
+            "npm exec -- cowsay --help",
+            "bunx cowsay -h",
+            "npx vitest/dist",                               # owner/repo: a GitHub repository to npm
         )],
         *[("install guard, in a project that has vitest: `%s` allowed" % c, in_app(c), ALLOW, HOOK)
           for c in (
@@ -3022,6 +3046,103 @@ def main():
             "npx ./tools/run.js",                            # a local file
             "cd packages/web && npx vitest run",             # found above the directory
             "bunx vitest run",
+            "npx vitest --help",                             # installed: the flag is vitest's
+        )],
+        # Every other row of the hook's table: each spelling, subcommand, alias and flag it
+        # lists, one command each, so no row can be dropped without a case failing.
+        *[("install guard, every table row: `%s` blocked" % c, bash(c), BLOCK, HOOK) for c in (
+            "npm in left-pad", "npm ins left-pad", "npm inst left-pad", "npm insta left-pad",
+            "npm instal left-pad", "npm isnt left-pad", "npm isnta left-pad",
+            "npm isntal left-pad", "npm isntall left-pad",
+            "npm up", "npm upgrade", "npm udpate", "npm install-test", "npm it", "npm ddp",
+            "npm x cowsay", "npm create vite@latest app", "npm innit vite@latest app",
+            "pnpm i", "pnpm update", "pnpm up", "pnpm upgrade", "pnpm create vite",
+            "yarn up zod", "yarn upgrade", "yarn upgrade-interactive", "yarn dlx cowsay",
+            "yarn create vite", "yarn global upgrade", "yarnpkg add zod",
+            "bun a zod", "bun i", "bun update", "bun x cowsay", "bun create vite", "bun c vite",
+            "pip wheel requests",
+            "uv run --with-editable . pytest", "uv run --with-requirements r.txt pytest",
+            "uv pip sync requirements.txt", "uv tool run ruff", "uv tool upgrade ruff",
+            "pipx inject black click", "pipx upgrade black", "pipx upgrade-all",
+            "pipx reinstall black", "pipx reinstall-all",
+            "poetry update", "poetry lock", "poetry self add poetry-plugin-export",
+            "poetry self update",
+            "conda create -n env python", "conda update numpy", "conda upgrade numpy",
+            "conda env update -f environment.yml", "micromamba install numpy",
+            "brew reinstall jq", "brew bundle install",
+            "gem update", "bundle update", "bundler add rails", "cargo update", "deno i",
+        )],
+        *[("install guard, every table row: `%s` allowed" % c, bash(c), ALLOW, HOOK) for c in (
+            "yarn --immutable", "yarn -v", "yarn install --frozen-lockfile",
+            "uv sync --frozen", "uv lock --locked",
+            # each alias and each pip spelling reaches its tool's rules without an error
+            "yarnpkg --version", "mamba list", "micromamba list", "bundler exec rake",
+            "pip3 list", "pip3.12 --version",
+        )],
+        # How the hook READS a command, one case for each rule of the reading.
+        *[("install guard, reading the command: `%s` blocked" % c, bash(c), BLOCK, HOOK) for c in (
+            # python's own options before -m: joined (-mpip, -Im), with a value (-W x, -Wx, -X x)
+            "python3 -mpip install requests",
+            "python3 -Im pip install requests",
+            "python3 -u -m pip install requests",
+            "python3 -W ignore -m pip install requests",
+            "python3 -Wmodule -m pip install requests",
+            "python3 -X dev -m pip install requests",
+            "python3 -m uv add httpx",
+            "python3 -m pipx install black",
+            "python3 -m poetry add httpx",
+            "corepack npm install left-pad",
+            "corepack npx cowsay",
+            "corepack pnpx cowsay",
+            "corepack yarn add zod",
+            "corepack yarnpkg add zod",
+            "uv run --with=rich python x.py",                # a flag given as flag=value
+            "npm create vite@latest",                        # one word after it is enough
+            "command npm install left-pad",                  # `command` alone runs the tool
+            "env -v npm install left-pad",                   # a -v that is not `command`'s
+            '"$NVM_BIN/npm" install left-pad',               # a variable in the path, the tool still named
+        )],
+        *[("install guard, reading the command: `%s` allowed" % c, bash(c), ALLOW, HOOK) for c in (
+            "python3 -V",
+            "python3 -m",                                    # a module option with no module
+            "NODE_ENV=test",                                 # an assignment runs nothing
+            "command -V yarn",                               # looks the tool up, runs nothing
+            "go install -ldflags=-X=main.owner=a@b ./cmd/tool",  # the @ is inside an option
+        )],
+        *[("install guard, reading the command, in a project that has vitest: `%s` blocked" % c,
+           in_app(c), BLOCK, HOOK) for c in (
+            # npx options that take a value: the word after them is not the tool
+            "npx --prefix ./x cowsay",
+            "npx --prefix=./x cowsay",
+            "npx --cache ./c cowsay",
+            "npx --userconfig ./rc cowsay",
+            # every package -p names must be installed, in each spelling
+            "npx -p vitest -p cowsay run",
+            "npx --package vitest --package cowsay run",
+            "npx --package=vitest --package=cowsay run",
+            "npx --package=cowsay vitest",
+            'npx ""',                                        # names nothing
+            "npx @scope/kit/dist",                           # not a scoped package's name
+            # the directory follows cd and pushd, past their options and a wrapper
+            "pushd /nonexistent-dir && npx vitest run",
+            "cd -P /nonexistent-dir && npx vitest run",
+            "builtin cd /nonexistent-dir && npx vitest run",
+            "cd && npx vitest run",                          # home: a directory the hook does not know
+        )],
+        *[("install guard, reading the command, in a project that has vitest: `%s` allowed" % c,
+           in_app(c), ALLOW, HOOK) for c in (
+            "npx -c 'vitest run'",
+            "npx --call 'vitest run'",
+            "npx -w packages/web vitest run",
+            "npx --workspace packages/web vitest run",
+            "npx --registry https://r.example vitest run",
+            "npx --no-install cowsay",                       # never downloads
+            "npx -p vitest cowsay hi",                       # only the -p package is fetched
+            "npx -p vitest",
+            "npx --package=vitest vitest run",
+            "npx /opt/tools/run.js",                         # a path is a local file
+            "npx ~/tools/run.js",
+            "npx battery-app",                               # the project's own name
         )],
 
         # ── fail-open on malformed harness input (by design) ─────────────────
@@ -4119,6 +4240,35 @@ def main():
          in_app("npx cowsay hi"), "`npx cowsay` names a tool this project does not have installed", HOOK),
         ("stderr reason: a machine-wide install says nothing is allowed",
          bash("brew install jq"), "nothing: this one is always the owner's step", HOOK),
+        # Each kind of install block names the command it read and gives its own reason.
+        ("stderr reason: a fetch-and-run install block names the subcommand",
+         bash("pnpm dlx cowsay"), "`pnpm dlx` fetches a package from a registry and runs it", HOOK),
+        ("stderr reason: an install block for a tool that only fetches and runs",
+         bash("uvx ruff check"), "`uvx` fetches a package from a registry and runs it", HOOK),
+        ("stderr reason: an install block for a subcommand in a variable",
+         bash("npm $SUB left-pad"),
+         "`npm …` takes its subcommand or its package from a variable the hook cannot read", HOOK),
+        ("stderr reason: an npx block for a tool in a variable",
+         in_app('npx "$TOOL"'),
+         "`npx` takes its subcommand or its package from a variable the hook cannot read", HOOK),
+        ("stderr reason: an npx block in a directory the hook cannot read",
+         in_app('cd "$DIR" && npx vitest run'),
+         "`npx vitest` runs in a directory the hook cannot read", HOOK),
+        ("stderr reason: an npm exec install block names the tool",
+         in_app("npm exec -- cowsay"),
+         "`npm exec cowsay` names a tool this project does not have installed", HOOK),
+        ("stderr reason: an install block for an initializer",
+         bash("npm init vite@latest"), "`npm init` fetches a package from a registry and runs it", HOOK),
+        ("stderr reason: an install block for a versioned go install",
+         bash("go install golang.org/x/tools/gopls@latest"),
+         "`go install` installs software for the whole machine or account", HOOK),
+        ("stderr reason: an install block for a flag that adds a package",
+         bash("uv run --with rich python x.py"), "`uv run` adds or changes a package", HOOK),
+        ("stderr reason: an npx block for a version says it would be fetched, with no directory known",
+         bash("npx vitest@4 run"),
+         "`npx vitest@4` names a tool this project does not have installed", HOOK),
+        ("stderr reason: an install block quotes at most 60 characters of the command",
+         in_app("npx " + "a" * 80), "`npx " + "a" * 56 + "` names a tool", HOOK),
         # KIT-107: the marker-scrub block names the marker, says what the refusal it
         # walks around protects, and says to stop and report rather than respell.
         ("stderr reason: the marker-scrub block names the marker it saw removed",

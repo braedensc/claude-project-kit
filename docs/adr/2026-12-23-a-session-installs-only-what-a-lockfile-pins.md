@@ -48,15 +48,29 @@ tool, or the project's own `package.json` declares it. The directory is the payl
 moved by each literal `cd` on the line. A directory the hook cannot read (a variable, a
 substitution, no `cwd` at all) fails closed, and the block names `npx --no <tool>`, which
 never downloads. A name with a version (`tool@4`) always asks the registry, so it is blocked.
+So is `owner/repo`, which npm reads as a GitHub repository, whatever folder of that name is
+installed.
+
+## How `--help` is judged
+
+`--help` or `-h` allows a command only among the tool's own options, before the first word
+that is not an option: `npm install --help` prints help and runs nothing. After that word the
+flag belongs to what the command runs. `npx cowsay --help` and `uvx ruff --help` still fetch a
+package and run it, so they are judged like any other command. Asking a tool for its help is
+the first thing a session does with a tool it does not know, so a help flag that switched the
+guard off would have opened the ordinary path.
 
 ## Limits
 
 The guard reads command text through the shell lexer, so it is advisory, like every Bash
 guard here, and the bypass battery does not measure it. These get past it:
 
-- a tool named by a variable (`$PM install x`);
+- a tool named by a variable (`$PM install x`); a variable in its path alone does not hide it
+  (`$DIR/npm install x` is blocked);
 - an install inside a script, a Makefile or a `package.json` script;
 - a value flag the table does not know, placed before the subcommand;
+- a tool or a subcommand the table does not list (`pip download`, `go run pkg@version`,
+  `deno run <url>`, a system package manager such as `apt-get`);
 - a lockfile entry written by hand and then installed with `npm ci`.
 
 It makes the ordinary path visible and the owner's. What holds is review of the lockfile diff,

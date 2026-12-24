@@ -208,7 +208,9 @@ the owner's account, and under `bypassPermissions` nothing asked first. The guar
 command text through the shell lexer, so it is advisory by construction. These get past
 it: a tool named by a variable (`$PM install x`), an install inside a script or a
 `package.json` script, a value flag the table does not know placed before the subcommand,
-and a lockfile entry written by hand and then installed with `npm ci`. It makes the
+a tool or a subcommand the table does not list (`pip download`, `go run pkg@version`,
+`deno run <url>`, a system package manager such as `apt-get`), and a lockfile entry
+written by hand and then installed with `npm ci`. It makes the
 ordinary path visible and the owner's, nothing more. What holds is review of the lockfile
 diff in the pull request, CI's own clean install, `ignore-scripts`, and a sandbox whose
 network allowlist a registry is not on.
