@@ -187,13 +187,22 @@ A merge, an approval and a protected label each have a connected tool that does 
 shell in sight. So the hook also reads the words of a tool's name, and then its input, and
 asks what they say is done to a pull request. And every Bash guard here reads the command a
 call carries, whatever the tool is called: Monitor, the desktop app's terminal, or one it has
-never heard of. That closes the ordinary routes and a rename. It cannot close the rest,
-because a name can be anything. These get past it:
+never heard of. That closes the ordinary routes and a rename.
+
+Two things keep it from refusing ordinary work. A tool not named for a pull request is told to
+`merge` a page's record or a sheet's cells all day, beside links to pull requests, so an order
+in its input counts only where it is about one. And what is only written down, a record or a
+helper's answer, gives no orders and runs no command.
+
+It cannot close the rest, because a name can be anything. These get past it:
 
 - a name that does not say what it does (`ship_it`, `submit_change`), a tool that sends any
   request to an API, and one that runs another tool by its name;
-- a command in a field with another name (`script`, `code`, `text`), one typed into a program
-  already running, and a tool that adds the program's name itself;
+- an order that a tool not named for a pull request takes in a sentence, in what it writes
+  (`data`, `payload`), beside something else to act on (`path`, `ref`), or apart from the pull
+  request it is about;
+- a command in a field with another name (`script`, `code`, `text`) or in what is written, one
+  typed into a program already running, and a tool that adds the program's name itself;
 - a click in a browser or on the screen, an automation that merges, and another agent told to;
 - a merge of the branch with no pull request named, and a new list of a pull request's labels
   that leaves a protected one out.

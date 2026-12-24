@@ -541,14 +541,17 @@ Stop hook between them:
      `merge_pull_request` and the desktop app's `set_auto_merge` each do it with no command
      to read. No tool is listed by name, because a server can rename one, and Linear did.
      The words of the name, and then the input, are asked what is *done* to a pull request.
+     In the input of a tool not named for one, an order counts only where it is *about* a
+     pull request: a page's database told to `merge` a record that links to one is fine.
      Stay allowed: merging two issue labels, reads, asking for a review, a review that
      comments or asks for changes, and turning auto-merge **off**. A review whose decision
      the hook cannot read fails **closed**, and so does a PR's label given only by its ID.
    - **Every Bash block here reads the command a call *carries*, whatever the tool is
      called** (KIT-984). Monitor, the desktop app's terminal and a shell tool nobody has
      heard of are judged as Bash is, and a commit made in the app's terminal is judged by
-     the folder that terminal opens in. Advisory like the rest: a command in a field with
-     another name (`script`, `code`) is not seen.
+     the folder that terminal opens in. A command only written down, on a page or in a
+     helper's answer, is not one. Advisory like the rest: a command in a field with another
+     name (`script`, `code`) is not seen.
    - **Config anchor** — blocks writing a protected git ref (`git update-ref`,
      `branch -f/-D main`, a fetch/pull **refspec** targeting `main`/`master`,
      `symbolic-ref`, `replace`, history rewriters), repointing `origin`
