@@ -167,6 +167,10 @@ CONF_DEFAULTS = {
     "RESUME_MODE": "from-pr",
     "CHECK_COMMANDS": "",
     "MODEL": "",
+    # The folder that holds the `node` the jobs use (the Stage E installer's NODE_DIR_KEY rule):
+    # first on the waker's PATH, ahead of every folder a tool or a check was found in, so a fix
+    # session's `npm` is the one there. Empty: the PATH is as it was.
+    "NODE_BIN_DIR": "",
 }
 CONF_KEYS = set(CONF_REQUIRED) | set(CONF_DEFAULTS)
 # Gone, with the one sentence that says what replaced it: an old conf is refused by name.
@@ -308,6 +312,7 @@ def validate_conf(values):
         errors.append("CHECK_COMMANDS names the same check twice")
     if conf.get("MODEL") and not prc.MODEL_RE.match(conf["MODEL"]):
         errors.append("MODEL %r is not a model name (empty means Claude Code's default)" % conf["MODEL"])
+    errors.extend(se.node_dir_errors(conf))
     return conf, errors
 
 
@@ -636,6 +641,18 @@ def step_preflight(ctx, apply_it):
             problems.append(unreadable_program(ctx, check, found))
         elif os.path.dirname(found) not in ctx.check_dirs:
             ctx.check_dirs.append(os.path.dirname(found))
+    # NODE_BIN_DIR is first on the job's PATH, so a check's `node` and `npm` are the ones there: it must
+    # be a folder a fix session's commands may read, as each check's own program must (KIT-786).
+    node_bin = se.node_dir(ctx.conf)
+    for p in (node_bin, os.path.realpath(node_bin)) if node_bin else ():
+        blocked = prc.program_unreadable(os.path.join(p, "node"), ctx.account_home, ctx.uid)
+        if blocked:
+            opened = [row.replace("{home}", "~") for row, _why in prc.FIX_READ_FOLDERS if row.startswith("{home}/")]
+            problems.append("NODE_BIN_DIR is in %s, where a fix session's commands may not read (KIT-786), so no "
+                            "check could run the `node` or `npm` there. Name a folder outside your home "
+                            "(Homebrew's, for one), or in a folder a fix session may read: %s"
+                            % ("your home" if blocked == ctx.account_home else blocked, ", ".join(opened)))
+            break
     for d in ctx.repo_dirs:
         top = _first_line(r.read(["git", "-C", d, "rev-parse", "--show-toplevel"]))
         if not top:
@@ -776,12 +793,11 @@ def render_plist(ctx):
     argv += ["--check-command=" + c for c in ctx.checks]     # each by its exact words (KIT-676)
     if conf.get("MODEL"):
         argv += ["--model", conf["MODEL"]]
-    path = []
-    for p in ([os.path.dirname(ctx.claude_bin or ""), os.path.dirname(ctx.gh_bin or "")]
-              + list(ctx.check_dirs) + DAEMON_PATH.split(":")):
-        if p and p not in path:
-            path.append(p)
-    env = {"HOME": ctx.home, "PATH": ":".join(path)}
+    # NODE_BIN_DIR when set, then the folders claude, gh and each check were found in, then the
+    # daemon PATH, each folder once (the Stage E installer's own composer).
+    env = {"HOME": ctx.home,
+           "PATH": se.daemon_path(conf, first=[os.path.dirname(ctx.claude_bin or ""), os.path.dirname(ctx.gh_bin or "")]
+                                  + list(ctx.check_dirs))}
     if ctx.env.get("CLAUDE_CONFIG_DIR"):
         env["CLAUDE_CONFIG_DIR"] = ctx.env["CLAUDE_CONFIG_DIR"]
     doc = {"Label": conf["LABEL"], "ProgramArguments": argv, "EnvironmentVariables": env,
@@ -1417,6 +1433,25 @@ def _selftest_body():
            "the job's PATH must find each check's program before the daemon PATH: %s" % path_args)
     expect("plist-no-checks", "--model" not in argv and not any(a.startswith("--check-command") for a in argv),
            "an unset CHECK_COMMANDS and MODEL add nothing: %s" % argv)
+
+    # NODE_BIN_DIR (the Stage E installer's rule, by this installer's own route): first on the job's
+    # PATH, ahead of the folders claude, gh and each check were found in, which can each hold another
+    # Node. Unset, the PATH is what it was.
+    def node_paths(value):
+        values, perrs = parse_conf(GOOD_CONF + "CHECK_COMMANDS=npm run test:hooks\n"
+                                   + ("" if value is None else "NODE_BIN_DIR=%s\n" % value))
+        conf_n, more = validate_conf(values)
+        c_n, _f_n = _fake_ctx(GOOD_CONF)
+        c_n.conf, c_n.check_dirs = dict(c_n.conf, **conf_n), ["/Users/you/.nvm/versions/node/v22.23.0/bin"]
+        c_n.claude_bin, c_n.gh_bin = "/Users/you/.local/bin/claude", "/opt/homebrew/bin/gh"
+        return perrs + more, [plistlib.loads(render_plist(c_n).encode())["EnvironmentVariables"]["PATH"]]
+    for name, got, want in se.node_dir_cases(node_paths):
+        expect("plist-node-dir", got == want, "%s: got %r, want %r" % (name, got, want))
+    expect("plist-node-dir", node_paths(None)[1] == ["/Users/you/.local/bin:/opt/homebrew/bin:"
+                                                     "/Users/you/.nvm/versions/node/v22.23.0/bin:"
+                                                     "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"],
+           "with no NODE_BIN_DIR the PATH is claude's folder, gh's, each check's, then the daemon PATH: %s"
+           % node_paths(None)[1])
     parsed = prc.main.__code__ is not None and dry_run_argv(ctx)[-1] == "--dry-run"
     expect("dry-run-argv", parsed and dry_run_argv(ctx)[:-1] == argv, "the dry run must pass the job's own argv")
 
@@ -1821,6 +1856,21 @@ def _selftest_body():
            and "`/Users/you/bin/check --all`, and its program /Users/you/bin/check is in your home" in detail
            and "~/.config/git, ~/.nvm, ~/.pyenv" in detail and "test:hooks`, and" not in detail
            and c.check_dirs == [os.path.dirname(nvm_npm)], detail)
+    # NODE_BIN_DIR is first on the job's PATH, so it is held to the same rule: a folder in your home
+    # that a fix session may not read is refused by key; one in ~/.nvm, or outside your home, passes.
+    real_seen, se.node_dir_seen = se.node_dir_seen, lambda folder: ""      # these folders are on no machine
+    try:
+        for folder, want in (("/Users/you/.volta/bin", FAILED), ("/Users/you/.nvm/versions/node/v22.23.0/bin", ALREADY_DONE),
+                             ("/opt/example/opt/node@22/bin", ALREADY_DONE)):
+            c, f = _fake_ctx(GOOD_CONF + "NODE_BIN_DIR=%s\n" % folder)
+            f.answers = _settled_answers(c)
+            rows, _ = quiet(lambda: measure(c, apply_it=False))
+            detail = rows[0][2] if rows else ""
+            expect("preflight-node-dir-readable", rows and rows[0][1] == want
+                   and ("NODE_BIN_DIR is in your home, where a fix session's commands may not read" in detail) == (want == FAILED),
+                   "%s: %s" % (folder, rows[:1]))
+    finally:
+        se.node_dir_seen = real_seen
     # …judged against the home the waker denies, the user database's, never $HOME: where they
     # differ, the same program passes or is refused as the session would find it (review of #615).
     for shell_home, db_home, want in (("/Users/you", "/Users/someone", FAILED), ("/Users/me", "/Users/you", ALREADY_DONE)):

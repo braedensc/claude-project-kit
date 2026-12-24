@@ -535,6 +535,9 @@ CONF_DEFAULTS = {
     "WRITER_BIN": "",
     "WRITER_MODEL": voice.DEFAULTS["writer_model"],
     "WRITER_TOKEN_ENV": voice.DEFAULTS["writer_token_env"],
+    # The folder that holds the jobs' `node`, first on the job's PATH (the Stage E installer's
+    # NODE_DIR_KEY rule, used here and never copied). Empty: the PATH is as it was.
+    "NODE_BIN_DIR": "",
 }
 CONF_KEYS = set(CONF_REQUIRED) | set(CONF_DEFAULTS)
 # Left invalid on purpose so an unedited copy of the example cannot run.
@@ -973,6 +976,7 @@ def validate_conf(values, invoking_user=None):
                       % (clone, se.ROLE_KIT_CLONE_PATH, se.ROLE_KIT_CLONE_PATH))
 
     errors.extend(path_problems(conf, ROLE_HOME_SENTINEL, skip=malformed))
+    errors.extend(se.node_dir_errors(conf))
     return conf, errors
 
 
@@ -1059,7 +1063,7 @@ def render_plist(conf, home):
     home and the log are absolute; `$HOME` inside the command is /bin/sh's, at run time."""
     return se.PLIST.format(
         label=_xml_escape(conf["JOB_LABEL"]), account=_xml_escape(conf["ROLE_ACCOUNT"]),
-        home=_xml_escape(home), path=_xml_escape(se.DAEMON_PATH),
+        home=_xml_escape(home), path=_xml_escape(se.daemon_path(conf)),
         command=_xml_escape(job_command(conf)), interval=int(conf["INTERVAL_SECONDS"]),
         log=_xml_escape(log_path(conf, home)))
 
@@ -6183,6 +6187,13 @@ def _selftest_body():
            and pdoc["StartInterval"] == 300 and pdoc["RunAtLoad"] is True
            and pdoc["EnvironmentVariables"]["HOME"] == "/private/var/_exnotify"
            and pdoc["StandardOutPath"] == "/private/var/_exnotify/.stage-e/notifier.log", repr(pdoc))
+        def node_paths(value):          # this installer's own route from a conf to its job's PATH
+            values, errors = parse_conf(good_text + ("" if value is None else "NODE_BIN_DIR=%s\n" % value))
+            conf_n, more = validate_conf(values, person)
+            path = plistlib.loads(render_plist(conf_n, "/private/var/_exnotify").encode("utf-8"))["EnvironmentVariables"]["PATH"]
+            return errors + more, [path]
+        for name, got, want in se.node_dir_cases(node_paths):
+            ok("plist: " + name, got == want, "got %r, want %r" % (got, want))
         ok("plist: sources the env file exactly as the Stage E daemons do",
            cmd.startswith(se.DAEMON_EXEC) and exec_prefix(conf12) == se.DAEMON_EXEC, cmd)
         ok("plist: names the notifier in the clone, with its config, and no --dry-run",

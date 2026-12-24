@@ -81,3 +81,9 @@ FINDINGS_FILE=~/.stage-e/finding/seen.json
 RUNNER_STORE=
 USAGE_INTERVAL_SECONDS=900
 MORNING_INTERVAL_SECONDS=600
+
+# The folder that holds the `node`, `npm` and `npx` the jobs use. Set, it goes first on each queue job's PATH. Give every
+# part's settings file the same folder, or type it once under [shared] in the settings folder (docs/SETTINGS.md). One
+# absolute folder the role account can read, with a `node` in it, and not one any account can write to. Empty: the PATH
+# stays as it is. Example: NODE_BIN_DIR=/opt/homebrew/opt/node@22/bin
+NODE_BIN_DIR=

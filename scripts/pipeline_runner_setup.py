@@ -130,7 +130,10 @@ CONF_DEFAULTS = {"ROLE_KIT_CLONE": se.ROLE_KIT_CLONE_PATH, "ENV_FILE": "~/.stage
                  "TOKEN_ENV": "CLAUDE_WRITER_OAUTH_TOKEN", "PUSH_TOKEN_FILE": "", "WRITER_KEY_FILE": "",
                  # KIT-933: where the session writer's key comes from (empty keeps what is installed)
                  "WRITER_KEY_SOURCE": "", "WRITER_KEY_FROM": "", "WRITER_KEY_FROM_FIELD": "",
-                 "WRITER_RENEWAL_FROM_FIELD": "", "WRITER_RENEWAL_FILE": "", "WRITER_CLIENT_FILE": ""}
+                 "WRITER_RENEWAL_FROM_FIELD": "", "WRITER_RENEWAL_FILE": "", "WRITER_CLIENT_FILE": "",
+                 # The folder that holds the jobs' `node` (Stage E's NODE_DIR_KEY rule): first on the runner job's
+                 # PATH, and on the PATH of every session it starts (`node_bin_dir` in its settings). Empty: as it was.
+                 "NODE_BIN_DIR": ""}
 PUSH_CLOCK = "runner-push-token"       # the name its end date is filed under in CREDENTIAL_EXPIRIES
 TRACKER_CLOCK, WRITER_CLOCK = "runner-tracker-key", "runner-writer-key"
 CLIENT_CLOCK = "runner-writer-client"  # the app's client details: the day they are reviewed (KIT-933)
@@ -225,6 +228,7 @@ def validate_conf(values, user=None):
                     "base branch), or repeats a KEY" % ", ".join(map(str, items)))
     e.extend(path_problems(c, ns.ROLE_HOME_SENTINEL, bad))
     e.extend(engine_dir_problems(c["ENGINE_DIR"]) + carried(c)[2])     # KIT-919
+    e.extend(se.node_dir_errors(c))
     return c, e
 
 
@@ -412,7 +416,7 @@ def part_ceiling(root=KIT):
 # ── what it composes: the runner's settings and its job, from the conf and what is installed ───────────────
 # The keys this installer owns. Every other key in the installed settings is the owner's, and is kept.
 OWNED = ("enabled", "store_dir", "work_dir", "session_home", "claude_bin", "token_env", "linear_key_file",
-         "push_token_file", "owner_user_ids", "dispatcher_user_ids", "projects")
+         "push_token_file", "owner_user_ids", "dispatcher_user_ids", "projects", "node_bin_dir")
 PROJECT_OWNED = ("repo", "base")
 
 
@@ -448,6 +452,8 @@ def compose(c, on, was=None):
                 "claude_bin": c["CLAUDE_BIN"], "token_env": c["TOKEN_ENV"], "linear_key_file": d + "/tracker-key",
                 "push_token_file": push_path(c, was), "owner_user_ids": split_list(c["OWNER_USER_IDS"]),
                 "dispatcher_user_ids": split_list(c["DISPATCHER_USER_IDS"]), "projects": {}})
+    if se.node_dir(c):          # written only when set, so settings without it are what they were, byte for byte
+        doc["node_bin_dir"] = se.node_dir(c)
     for k, (repo, base) in sorted(projects(c["PROJECTS"])[0].items()):
         mine = old.get(k) if isinstance(old.get(k), dict) else {}
         p = dict((pk, pv) for pk, pv in mine.items() if pk not in PROJECT_OWNED)
@@ -501,7 +507,7 @@ def plist_body(c, home, commit):
     """launchd expands nothing, so the home and the log are absolute; `$HOME` in the command is /bin/sh's."""
     log = qs.with_home(c["RUNNER_DIR"].rstrip("/") + "/runner.log", home)
     return push.PLIST.format(label=_esc(c["JOB_LABEL"]), account=_esc(c["ROLE_ACCOUNT"]), home=_esc(home),
-                             path=_esc(se.DAEMON_PATH), command=_esc(job_command(c, commit)), log=_esc(log))
+                             path=_esc(se.daemon_path(c)), command=_esc(job_command(c, commit)), log=_esc(log))
 
 
 def lanes_said(doc):
@@ -2832,6 +2838,36 @@ def _cases(check, tmp, unsafe):  # noqa: C901  (one battery, read top to bottom)
                            "key_source": {"kind": "other-program", "file": OTHER, "field": "linearToken"}},
                           {"kind": "other-program", "file": OTHER, "field": "linearToken"}, False, "taken"),
          ("the installed source dropped", [(me, "writer_source", lambda c, real=writer_source: real(c) or {"kind": "file"})]))
+
+    def node_dir_carried():
+        def node_paths(value):          # this installer's own route from a conf to its job's PATH
+            values, errs = parse_conf(text(**({} if value is None else {"NODE_BIN_DIR": value})))
+            c, more = validate_conf(values, "p")
+            body = plist_body(c, "/srv/role-home", "c" * 40)
+            return errs + more, [plistlib.loads(body.encode("utf-8"))["EnvironmentVariables"]["PATH"]]
+        shared = [got == want for _name, got, want in se.node_dir_cases(node_paths)]
+        node_at = "/opt/example/opt/node@22/bin"
+        seen, se.node_dir_seen = se.node_dir_seen, lambda folder: ""        # the example's folder is on no machine
+        try:
+            with_node = validate_conf(parse_conf(text(NODE_BIN_DIR=node_at + "/"))[0], "p")[0]
+        finally:
+            se.node_dir_seen = seen
+        without = validate_conf(parse_conf(text())[0], "p")[0]
+        installed = compose(with_node, True, None)
+        try:
+            settings_body(with_node, True, tempfile.mkdtemp(dir=tmp), None)
+            loader = "taken"
+        except SetupError as exc:
+            loader = str(exc)
+        return (shared, installed.get("node_bin_dir"), "node_bin_dir" in compose(without, True, None),
+                "node_bin_dir" in compose(without, True, installed), loader)
+    case("apply: NODE_BIN_DIR is first on the job's PATH, and goes into the settings as node_bin_dir for the sessions' "
+         "PATH; a conf without it writes none, an installed one included; the runner's own loader takes it",
+         node_dir_carried, ([True, True, True], "/opt/example/opt/node@22/bin", False, False, "taken"),
+         ("the job's PATH left as it was", [(se, "daemon_path", lambda conf=None, first=(): se.DAEMON_PATH)]),
+         ("the settings never told", [(se, "node_dir", lambda conf: "")]),
+         ("a folder that is not one taken", [(se, "node_dir_errors", lambda conf: [])]),
+         ("an installed folder kept when the conf drops it", [(me, "OWNED", tuple(k for k in OWNED if k != "node_bin_dir"))]))
 
     def borrowed_rows():
         fake, out = machine(**borrowed), []

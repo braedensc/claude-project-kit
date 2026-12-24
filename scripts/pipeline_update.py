@@ -122,6 +122,9 @@ CONF_KEYS = (
     "SWEEP_HEARTBEAT_MAX_AGE_MINUTES",
     "MEMORY_FREE_FLOOR_PCT", "SWAP_CEILING_GB", "BURN_USAGE_FILE", "BURN_WEEK_PCT", "BURN_FIVE_HOUR_PCT",
     "WRITER_KEY_STATUS_FILE", "CHAT_CAP_TRIPS_FILE", "RUNNER_INCIDENTS_FILE",
+    # The folder that holds the jobs' `node`, first on the health watch's PATH (the Stage E
+    # installer's NODE_DIR_KEY rule). Empty: the PATH is as it was.
+    "NODE_BIN_DIR",
 )
 CONF_DEFAULTS = {
     "DISPATCHER_PORT": "3456",
@@ -133,6 +136,7 @@ CONF_DEFAULTS = {
     "BREW_CASKS": "",
     "BREW_FORMULAE": "",
     "BREW_RESTARTS": "",
+    "NODE_BIN_DIR": "",
     "KIT_CHECKOUT": "",
     "HEALTH_STATUS_FILE": "",
     "ALERT_REPO": "",
@@ -375,6 +379,7 @@ def validate_conf(values):
     age = conf.get("WATCHER_PAGE_MAX_AGE_MINUTES", "")
     if not age.isdigit() or not 5 <= int(age) <= 10080:
         errors.append("WATCHER_PAGE_MAX_AGE_MINUTES must be a whole number from 5 to 10080 (got %r)" % age)
+    errors.extend(se.node_dir_errors(conf))
     return conf, errors
 
 

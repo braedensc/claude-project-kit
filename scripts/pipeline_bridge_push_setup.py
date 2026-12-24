@@ -157,7 +157,7 @@ def render_plist(conf, home, escape, resolve):
     log = os.path.dirname(resolve(conf["BRIDGE_CONFIG"], home)) + "/" + LOG_NAME
     return PLIST.format(
         label=escape(conf["PUSH_JOB_LABEL"]), account=escape(conf["ROLE_ACCOUNT"]),
-        home=escape(home), path=escape(se.DAEMON_PATH), command=escape(job_command(conf)),
+        home=escape(home), path=escape(se.daemon_path(conf)), command=escape(job_command(conf)),
         interval=0, log=escape(log))
 
 

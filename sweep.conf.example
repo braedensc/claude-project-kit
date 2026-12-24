@@ -36,3 +36,9 @@ SWEEP_LOOK_RECORD_DIR=
 # The role account's leftover space (worktrees, Claude Code scratch, TMPDIR, ~/.stage-e, and the look-tool records when
 # set) past which `run` fails.
 LEFTOVER_CEILING_GB=5
+
+# The folder that holds the `node`, `npm` and `npx` the jobs use. Set, it goes first on the sweep job's PATH. Give every
+# part's settings file the same folder, or type it once under [shared] in the settings folder (docs/SETTINGS.md). One
+# absolute folder the role account can read, with a `node` in it, and not one any account can write to. Empty: the PATH
+# stays as it is. Example: NODE_BIN_DIR=/opt/homebrew/opt/node@22/bin
+NODE_BIN_DIR=

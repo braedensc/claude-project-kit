@@ -94,3 +94,14 @@ CHECK_COMMANDS=
 # Your own settings no longer reach the session, so a model set there does not
 # apply to it.
 MODEL=
+
+# The folder that holds the `node`, `npm` and `npx` the jobs use.  Set, it goes
+# first on the waker's PATH, ahead of the folders claude, gh and each check were
+# found in.  Any of those can hold another Node, and the first one found is the
+# one a check's `npm` runs.  Give every part's settings file the same folder, or
+# type it once under [shared] in the settings folder (docs/SETTINGS.md).
+# RULE: empty, or one absolute folder with a `node` in it that a fix session may
+# read: outside your home (Homebrew's, for one), or in ~/.nvm or ~/.pyenv.  Not
+# a folder any account can write to.  Empty: the PATH stays as it is.
+# Example: NODE_BIN_DIR=/opt/homebrew/opt/node@22/bin
+NODE_BIN_DIR=

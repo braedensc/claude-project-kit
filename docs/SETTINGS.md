@@ -57,6 +57,47 @@ lead asks about, the queue's team-to-repository pairs. `map` lists every list ke
 
 ---
 
+## The jobs' Node: `NODE_BIN_DIR`
+
+*Added 2026-12-24.*
+
+A background job does not get your terminal's PATH. Its installer writes one into the job's own
+file: Homebrew's main folder, `/usr/local/bin`, then the system's folders. Each of the first two
+can hold a Node, and the first `node` on the PATH is the one a job runs. On one Mac that was a
+Node past its end of life, while every project's `.nvmrc` named a newer one.
+
+`NODE_BIN_DIR` names the folder that holds the `node`, `npm` and `npx` the jobs should use. Each
+installer puts it first on the PATH it writes. The runner also puts it first on the PATH of every
+session it starts, so a session's `npm` and its commit hooks use that Node.
+
+- **Good:** `NODE_BIN_DIR=/opt/homebrew/opt/node@22/bin`. Homebrew keeps that folder the same
+  across 22.x upgrades, and the pipeline's account can read it.
+- **Not:** a folder with the full version in its name, such as nvm's `…/v22.23.0/bin`. It is gone
+  after the next upgrade, and the installer then refuses it by its key.
+- **Not:** a folder in your own home, for a job that runs as the pipeline's account. On a Mac that
+  account cannot read your home.
+
+Type it once under `[shared]`, and `write` puts it into the ten part files that take it (`map`
+lists them). Or add the line to each part file by hand. Empty, every PATH stays as it is. Which
+Node a Mac has is that Mac's own fact, so no folder is named in the kit's code.
+
+**A job takes it when its installer runs again.** A settings file alone changes no job. To see the
+PATH a job has now:
+
+```
+/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:PATH' /Library/LaunchDaemons/<label>.plist
+```
+
+The installer refuses a folder it can see is wrong: one that is not there, holds no `node`, or that
+any account can write to. It cannot look inside another account's home, so check such a folder as
+that account.
+
+Three jobs do not take the key. None of them runs Node, and each has a short PATH of its own: the
+watcher, the validator, and the chat lane's front door. The acceptance check's browser run has its
+own setting, `ACCEPTANCE_NODE`, the full path of one `node`. Keep the two on one Node.
+
+---
+
 ## A first run: `gather`
 
 On a Mac whose part files are already filled, `gather` reads them and shows the folder they make.

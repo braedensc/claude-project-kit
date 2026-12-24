@@ -51,3 +51,10 @@ CONFIG_BACKUPS_KEPT=5
 # lanes.acceptance is on for that project. EMPTY: every check files its ticket, as before.
 ACCEPTANCE_RUNNER_LANE_REPOS=
 ACCEPTANCE_RUNNER_STORE_DIR=
+
+# The folder that holds the `node`, `npm` and `npx` the jobs use. Set, it goes first on the acceptance job's PATH. Give
+# every part's settings file the same folder, or type it once under [shared] in the settings folder (docs/SETTINGS.md).
+# One absolute folder the role account can read, with a `node` in it, and not one any account can write to. Empty: the
+# PATH stays as it is. ACCEPTANCE_NODE above is the browser check's own `node`, by its full path: keep the two on one
+# Node. Example: NODE_BIN_DIR=/opt/homebrew/opt/node@22/bin
+NODE_BIN_DIR=

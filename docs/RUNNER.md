@@ -715,6 +715,7 @@ One JSON file, which the installer writes from `runner.conf` (see "Installing it
 | `session_tools` | `key_file`, the session writer's tracker key, and `writer_user_id`, the user it must belong to, never an owner. `key_source`, where the key comes from: see "The writer's key". See "The session's own tracker tools". Absent, no session gets tracker tools, and no code, fix or conflict lane may be on. | none |
 | `queue_config` | The queue's settings file, whose reader and judge approve each code start. No code lane may be on without it. | none |
 | `look_config_dir` | The folder the acceptance job writes each check's look config into: its own `look_config_dir`. The acceptance kind's look tool is started on it. Needed while any project's acceptance lane is on. Never inside the other three folders, nor in a git working tree. | none |
+| `node_bin_dir` | The folder that holds the `node`, `npm` and `npx` a session's commands use. It goes first on every session's PATH, ahead of the program's own folder and the fixed path, so a session's `npm` and its commit hooks find that Node before any other on the Mac. One absolute folder, never inside the store, work or home folder. The installer writes it from `NODE_BIN_DIR` (docs/SETTINGS.md, "The jobs' Node"). | none |
 | `projects` | Each project: `repo` (the runner's own clone), `base`, `lanes`, `approval_states` per kind, `allowed_hosts`. | required |
 
 The four folders must not sit inside one another.
@@ -727,6 +728,8 @@ The four folders must not sit inside one another.
   `WRITER_RENEWAL_FILE` and `WRITER_CLIENT_FILE`, becomes `session_tools.key_source` ("The writer's key").
   `file` is no source at all, and left out, the installed source stays.
 - `QUEUE_CONFIG` becomes `queue_config`, and `LOOK_CONFIG_DIR` becomes `look_config_dir`.
+- `NODE_BIN_DIR` becomes `node_bin_dir`, and goes first on the runner job's own PATH too. Unlike the
+  keys above, the conf decides it whole: left out, the settings hold no `node_bin_dir`.
 - `PUSH_TOKEN_FILE` becomes `push_token_file` (see "The push token"). Left out, it keeps what is
   installed, and else is `push-token` in `RUNNER_DIR`.
 - `APPROVAL_STATES_<KEY>` (`code:<state id>, plan:<state id>`) and `ALLOWED_HOSTS_<KEY>` become each

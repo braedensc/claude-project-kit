@@ -190,6 +190,9 @@ def run_problems(run):
     if not all(isinstance(t, str) and t and not _BAD_PATH.search(t) and " " not in t
                for t in run.get("extra_allowed") or []):
         bad.append("extra_allowed: exact tool names only")
+    node = run.get("node_bin_dir")          # one folder on the session's PATH: a `:` would be two
+    if node is not None and (_path_problem(node, real=False) or ":" in node):
+        bad.append("node_bin_dir: one exact absolute folder, with no `:`")
     return bad
 
 
@@ -434,11 +437,13 @@ def flags_used(specs):
     return sorted(found)
 
 
-def search_path(claude_bin):
-    """The program's own folder first (a node-run program needs its node there), then the fixed
-    path, each folder once."""
+def search_path(claude_bin, node_bin_dir=None):
+    """`node_bin_dir` first when the runner's settings name one: the folder that holds the Node a
+    session's commands use (its `npm`, its commit hooks), ahead of any other Node on the path.
+    Then the program's own folder (a node-run program needs its node there), then the fixed path,
+    each folder once. With none named it is what it always was."""
     out = []
-    for d in [os.path.dirname(claude_bin)] + voice.DEFAULT_PATH.split(":"):
+    for d in [node_bin_dir, os.path.dirname(claude_bin)] + voice.DEFAULT_PATH.split(":"):
         if d and d not in out:
             out.append(d)
     return ":".join(out)
@@ -451,7 +456,8 @@ def environment(spec, run, token, push=None):
     start a session that cannot push."""
     if PUSH_TOKEN_ENV in spec["env"] and not push:
         raise ValueError("a %s session needs the push token, and none was given" % spec.get("kind", "?"))
-    src = {"path": search_path(run["claude_bin"]), "home": run["home"], "tmp": run["tmp"],
+    src = {"path": search_path(run["claude_bin"], run.get("node_bin_dir")), "home": run["home"],
+           "tmp": run["tmp"],
            "lang": voice.DEFAULT_LANG, "token": token, "1": "1", "devnull": os.devnull,
            "push": push or "", "git-count": str(len(GIT_PUSH_CONFIG))}
     for i, (key, value) in enumerate(GIT_PUSH_CONFIG):
@@ -686,6 +692,22 @@ def _selftest():  # noqa: C901  (one battery, read top to bottom)
     env = environment(kinds["code"], run, "a-token", push=push)
     expect("the environment's values", (env["HOME"], env["TMPDIR"], env[voice.CHILD_TOKEN_VAR],
                                          env["PATH"].split(":")[0]), (P["home"], run["tmp"], "a-token", "/opt/x/bin"))
+    # The runner's node_bin_dir: first on every kind's PATH when its settings name one, each folder
+    # once; with none named the PATH is what it always was.
+    plain = "/opt/x/bin:" + voice.DEFAULT_PATH
+    node_at = "/opt/example/opt/node@22/bin"
+    expect("with no node folder named, a session's PATH is the program's folder and the fixed path",
+           (env["PATH"], search_path("/opt/x/bin/claude"), search_path("/opt/x/bin/claude", "")), (plain,) * 3)
+    expect("a node folder the runner's settings name is first on every kind's PATH",
+           sorted(set(environment(kinds[k], dict(run, node_bin_dir=node_at), "t", push=push)["PATH"] for k in kinds)),
+           [node_at + ":" + plain])
+    expect("each folder once, at its first place",
+           (search_path("/opt/x/bin/claude", "/usr/local/bin"), search_path(node_at + "/claude", node_at)),
+           ("/usr/local/bin:/opt/x/bin:" + ":".join(d for d in voice.DEFAULT_PATH.split(":") if d != "/usr/local/bin"),
+            node_at + ":" + voice.DEFAULT_PATH))
+    expect("a node folder that is two folders, not absolute or not exact is refused among a run's facts",
+           [run_problems(dict(run, node_bin_dir=bad)) for bad in (node_at, None, "/a:/b", "node/bin", "/opt/../bin", "/opt/x*")],
+           [[], []] + [["node_bin_dir: one exact absolute folder, with no `:`"]] * 4)
     expect("every kind with Bash runs git with no global config, so nothing in the shared home is git's config",
            sorted(k for k in kinds if environment(kinds[k], run, "t", push=push).get("GIT_CONFIG_GLOBAL")
                   == os.devnull),

@@ -54,6 +54,8 @@ CONF_DEFAULTS = {
     "SWEEP_IDLE_DAYS": "3", "SWEEP_LOG_MAX_MB": "10", "SWEEP_LOG_KEEP": "3", "LEFTOVER_CEILING_GB": "5",
     "SWEEP_LOGS": "~/.stage-e/*.log, ~/.stage-e/*/*.log, ~/.stage-a/*.log, ~/.stage-a/*/*.log",
     "SWEEP_LOOK_RECORD_DIR": "",     # the look tool's record_dir (KIT-572); empty sweeps none
+    # The folder that holds the jobs' `node`, first on the job's PATH (Stage E's NODE_DIR_KEY rule). Empty: as it was.
+    "NODE_BIN_DIR": "",
 }
 CONF_KEYS = set(CONF_REQUIRED) | set(CONF_DEFAULTS)
 # Left invalid on purpose, so an unedited copy of the example cannot run.
@@ -128,6 +130,7 @@ def validate_conf(values, invoking_user=None):
     need("SWEEP_CONFIG" in bad or not ns._under(ns.resolve_path(c["SWEEP_CONFIG"], ns.ROLE_HOME_SENTINEL),
                                                 ns.resolve_path(c["ROLE_KIT_CLONE"], ns.ROLE_HOME_SENTINEL)),
          "SWEEP_CONFIG is inside ROLE_KIT_CLONE, a git working tree")
+    e.extend(se.node_dir_errors(c))
     return c, e
 
 
@@ -186,7 +189,7 @@ def job_spec(c, home):
            "log": os.path.dirname(cfg) + "/sweep.log"}
     esc = _xml_escape
     return dict(job, body=se.PLIST.format(label=esc(job["label"]), account=esc(c["ROLE_ACCOUNT"]), home=esc(home),
-                                          path=esc(se.DAEMON_PATH), command=esc(job["command"]),
+                                          path=esc(se.daemon_path(c)), command=esc(job["command"]),
                                           interval=job["interval"], log=esc(job["log"])))
 
 
@@ -789,6 +792,11 @@ def _cases(check, tmp):
     check("config: a file left readable by anyone is refused", "mode 644" in loose, True)
 
     # the plist
+    def node_paths(value):          # this installer's own route from a conf to its job's PATH
+        conf, errs = parse(text(**({} if value is None else {"NODE_BIN_DIR": value})))
+        return errs, [plistlib.loads(job_spec(conf, "/srv/role-home")["body"].encode("utf-8"))["EnvironmentVariables"]["PATH"]]
+    for name, got, want in se.node_dir_cases(node_paths):
+        check("plist: " + name, got, want)
     fake, conf = world()
     job = job_spec(conf, fake.home)
     pl = plistlib.loads(job["body"].encode("utf-8"))
