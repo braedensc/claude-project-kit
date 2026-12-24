@@ -182,6 +182,38 @@ runner loads them, and a respelling or another runner gets past them. They stay 
 next to the approve tier's own checks, which read the epic and the actor out of session
 (`scripts/check_auto_approve.py`, §11).
 
+**Unmeasured, and advisory for a simpler reason: the rules that read a tool call (KIT-984).**
+A merge, an approval and a protected label each have a connected tool that does it with no
+shell in sight. So the hook also reads the words of a tool's name, and then its input, and
+asks what they say is done to a pull request. And every Bash guard here reads the command a
+call carries, whatever the tool is called: Monitor, the desktop app's terminal, or one it has
+never heard of. That closes the ordinary routes and a rename.
+
+Two things keep it from refusing ordinary work. A tool not named for a pull request is told to
+`merge` a page's record or a sheet's cells all day, beside links to pull requests, so an order
+in its input counts only where it is about one. And what is only written down, a record or a
+helper's answer, gives no orders and runs no command.
+
+It cannot close the rest, because a name can be anything. These get past it:
+
+- a name that does not say what it does (`ship_it`, `submit_change`), a tool that sends any
+  request to an API, and one that runs another tool by its name;
+- an order that a tool not named for a pull request takes in a sentence, in what it writes
+  (`data`, `payload`), beside something else to act on (`path`, `ref`), or apart from the pull
+  request it is about;
+- a command in a field with another name (`script`, `code`, `text`) or in what is written, one
+  typed into a program already running, and a tool that adds the program's name itself;
+- a click in a browser or on the screen, an automation that merges, and another agent told to;
+- a merge of the branch with no pull request named, and a new list of a pull request's labels
+  that leaves a protected one out.
+
+A label given only by its ID is the one case it knows it cannot judge. On a pull request it
+refuses that, and asks for the name.
+
+CI's check on *who* applied a label does not cover this route where the server signs in to
+GitHub as the owner. GitHub's record then names the owner, and nothing can tell that from the
+owner's own hand. The same is true of `gh` on the owner's sign-in, and the script says so.
+
 **All seven are advisory against a motivated caller. None is robust.** The first six
 held 29 of their 79 probes, about a third; the stacked-branch guard holds two thirds of
 its own, for a structural reason given below — and one bypass is still one bypass. Of
@@ -261,9 +293,9 @@ So which layer actually carries which guarantee:
 | No exfiltration | egress matcher | a network policy at the sandbox boundary, which does not care how the command was spelled — see `docs/EGRESS.md` for the pipeline's, including what it does **not** cover |
 | No destructive local op | `rm -rf` matcher | the blast radius being a disposable worktree; git history for anything committed |
 | Nothing lands on `main` | push guard | **branch protection** (server-side, GitHub) |
-| Claude never merges | `gh pr merge` matcher and its API half (REST, GraphQL, `curl`; KIT-897) | **branch protection + the platform merge gate**, in repository settings, outside the repo tree — ⚠️ **they decide *what* may merge, not *who*; see below** |
-| An approval means a human read it | `gh pr review` matcher | a **branch-protection rule that does not count a review from the PR's own author** — ⚠️ **a team's layer, deliberately off on a single-maintainer repository; see below** |
-| A guard change is acknowledged by a person | protected-label matcher | **`scripts/check_grader_paths.py`**, which checks *who* applied the label, server-side |
+| Claude never merges | `gh pr merge` matcher and its API half (REST, GraphQL, `curl`; KIT-897), and the connected-tool rule (KIT-984) | **branch protection + the platform merge gate**, in repository settings, outside the repo tree — ⚠️ **they decide *what* may merge, not *who*; see below** |
+| An approval means a human read it | `gh pr review` matcher and the connected-tool rule | a **branch-protection rule that does not count a review from the PR's own author** — ⚠️ **a team's layer, deliberately off on a single-maintainer repository; see below** |
+| A guard change is acknowledged by a person | protected-label matcher and the connected-tool rule | **`scripts/check_grader_paths.py`**, which checks *who* applied the label, server-side — ⚠️ **it cannot tell the owner from a session or a server on the owner's sign-in; see above** |
 | A session cannot run the installers or place its own dispatch pin | marker-scrub matcher | the role account's **mode-600 files**, reached only through `sudo -u`, and the **sandbox's deny-read** of that home |
 | A PR targets the base branch, not another feature branch | stacked-branch matcher | the **Stop hook** (`baseRefName` from GitHub's record, where `gh` works) and the **`PR base` workflow** (the `pull_request` event) — ⚠️ **red, not unmergeable**: branch protection covers the default branch only. Neither sees a branch *cut* from a feature branch whose PR targets `main`; only the matcher does |
 
@@ -312,7 +344,7 @@ Until then this row promises an adopter a team's layer, and an adopter running s
 inherits the three controls above instead. KIT-87 holds the decision and the measurement.
 
 **Which layer stops a direct push, and which stops a merge by a session's token (KIT-911).**
-These are two ways onto `main`, and different layers stop them.
+These are three ways onto `main`, and different layers stop them.
 
 - **A direct push:** a commit pushed straight to `main`, with no pull request. The hook's
   push guard is the first line, and it is advisory. The durable layer is main's branch rule
@@ -331,6 +363,11 @@ These are two ways onto `main`, and different layers stop them.
   that can push may merge. The never-merge guard is the first line, and it is advisory. The
   durable layer is taking the owner's token out of the session (KIT-37), so that a session's
   merge carries an identity a rule can refuse. Until then, nothing durable stops it.
+- **A merge by a connected tool:** the same merge, sent by a tracker's or a code host's server
+  with the sign-in the owner gave that server. It uses no token the session holds, so taking
+  the session's away does not reach it. The connected-tool rule is the first line, and it is
+  advisory (KIT-984). The durable layer is not giving a session the tool: leave the server
+  out, or give the server a sign-in that cannot merge.
 
 **Not measured (out of scope, KIT-36 step 1):** the Bash arm of *self-protection*
 (`_SELF_MUTATE_RE`) is built from the same regex scaffold and should be assumed to share

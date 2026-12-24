@@ -181,8 +181,9 @@ git checkout -b <type>/<short-kebab-desc>
   mis-named branch; cutting a branch whose start carries another branch's unmerged
   commits, merging/rebasing/pushing one feature branch into another, and basing a PR on a
   non-base branch are blocked; writes into a *different worktree* are blocked; so are
-  `git commit`/`git push` on a branch whose PR already **merged**, and `gh pr merge` in
-  any form. A block isn't a bug — branch fresh (or fix the path) and retry; never work
+  `git commit`/`git push` on a branch whose PR already **merged**, and a merge in any
+  form: `gh pr merge`, the API, or a connected tool that merges, whatever it is called.
+  A block isn't a bug — branch fresh (or fix the path) and retry; never work
   around it. The base branch is `main`/`master`, the remote's recorded default
   (`origin/HEAD`), and `github.defaultBranch` from a committed `delivery.json` if this
   project configured the delivery pipeline. The `PR base` workflow checks every PR's base
