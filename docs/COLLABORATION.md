@@ -535,6 +535,20 @@ Stop hook between them:
      respelling the API event value, or a `curl` whose event lives in a file. The
      durable layer is a branch-protection rule that will not count a review from
      the PR's own author.
+   - Blocks **the same by a tool that is no shell** (KIT-984): merging a PR, turning on
+     auto-merge, queueing a merge, approving, or setting a protected label with a
+     tracker's, a code host's or the app's own tool. Linear's `MergePullRequest`, GitHub's
+     `merge_pull_request` and the desktop app's `set_auto_merge` each do it with no command
+     to read. No tool is listed by name, because a server can rename one, and Linear did.
+     The words of the name, and then the input, are asked what is *done* to a pull request.
+     Stay allowed: merging two issue labels, reads, asking for a review, a review that
+     comments or asks for changes, and turning auto-merge **off**. A review whose decision
+     the hook cannot read fails **closed**, and so does a PR's label given only by its ID.
+   - **Every Bash block here reads the command a call *carries*, whatever the tool is
+     called** (KIT-984). Monitor, the desktop app's terminal and a shell tool nobody has
+     heard of are judged as Bash is, and a commit made in the app's terminal is judged by
+     the folder that terminal opens in. Advisory like the rest: a command in a field with
+     another name (`script`, `code`) is not seen.
    - **Config anchor** — blocks writing a protected git ref (`git update-ref`,
      `branch -f/-D main`, a fetch/pull **refspec** targeting `main`/`master`,
      `symbolic-ref`, `replace`, history rewriters), repointing `origin`
@@ -583,7 +597,9 @@ Stop hook between them:
      re-parent under an approved epic would release a ticket nobody approved, KIT-566);
      tracker writes outside the session's own ticket, including creating tickets directly in
      `ticket` mode (a finding is *requested* through the safe-outputs `ticket-create`
-     kind instead, §8); editing the session's own
+     kind instead, §8), with the tracker's tools known by the words of their names and not
+     from a list alone, so a rename to `CreateIssue` changes nothing (KIT-984); editing the
+     session's own
      in-progress acceptance criteria, a partial `patch` of its description included;
      Edit/Write/Bash mutations of grader paths
      (`.github/workflows/**`, `delivery.json`, `autonomy.riskPaths`, **and the
