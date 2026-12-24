@@ -667,19 +667,169 @@ def _is_self_protected(path: str) -> bool:
 # rewrite the file no matter which flags it was launched with) — so validate hook
 # DRAFTS in a scratch dir under a different filename, not against the live path.
 _SELF_PROT = r"(?:pre-tool-use\.py|stop-pr-check\.py|session-start\.py|session-end\.py|audit\.py|\.claude[/\\]settings(?:\.local)?\.json)"
+
+# A verb counts where the line RUNS it, not where the line only NAMES it (2026-12-23).
+# Each verb arm of the net below finds its word anywhere in the command text, and that
+# refused reads: `cat` and `sed -n` of a hook under `worktrees/install-guard/`, a
+# `git grep 'npm (install|ci)'` over session-start.py, `grep python3` over the settings,
+# and any command that ran python on one line and read a hook on the next. So a verb arm
+# is now only the FIRST test. When one matches, `_verb_is_run` puts the second to the
+# shell lexer (`_shell_commands`, further down): is a word of that arm the word a command
+# RUNS, with the protected path among that command's own words? The command word is read
+# past `VAR=x` and the wrappers the lexer follows (`sudo`, `env`, `xargs`, `timeout`, …:
+# _WRAPPERS), inside `sh -c`, `su -c`, `eval` and `find -exec`, and by its file name:
+# `/usr/bin/install` counts, a folder named `install` does not.
+#
+# The second test can only ALLOW a command the first refused. It never refuses one the
+# old pattern allowed. And it is put only to a line the lexer reads reliably. The first
+# test still decides alone when:
+#   * the line carries a heredoc or a here-string (`<<`), whose text the lexer drops; a
+#     command substitution (`$(…)`, backticks), whose end it finds by counting brackets
+#     and quotes, a count that nested quotes, a comment or a `case` inside one put
+#     wrong; `$'…'` quoting; a `${` that holds a `{`; or a bracket outside quotes, which
+#     the lexer always reads as the start of a command and zsh reads as a glob when it
+#     follows a word (`rm old(N) <hook>`). Each was measured against bash and zsh on
+#     2026-12-23: the shell ran a verb the lexer had read as text;
+#   * a command word is a variable, a glob or a brace expansion;
+#   * a shell or an interpreter has no script on its own line, so it reads one from a
+#     pipe (`echo '…' | sh`).
+# A wrapper flag whose value the lexer's table does not know (`sudo -c staff rm`) would hide
+# the command behind that value, so the word after such a value is read as a command too.
+#
+# Advisory, like every Bash pattern guard (docs/SECURITY.md). Two shapes the old pattern
+# caught only because it matched everywhere now get past: a verb behind a wrapper or a
+# piece of shell syntax the lexer does not follow (`flock`, `chrt`, `parallel`,
+# `function f {…}`), and a verb inside a string that some other command runs (`env -S`,
+# `watch`, `trap`, `ssh`). The redirect arm is unchanged. So is the guarantee, which was never
+# the pattern: a hook change must survive a reviewed PR and CI.
+_TEE_WORD = r"\btee\b"
+_SED_WORD = r"\b(?:sed|perl)\b"
+_FILE_WORD = r"\b(?:cp|mv|rm|ln|install|truncate|dd|shred|unlink|chmod|chown|awk)\b"
+_GIT_MUTATING = r"\b(?:checkout|restore|reset|clean|stash|apply|rm|mv)\b"
+_INTERP_WORD = r"\b(?:python3?|node|deno|ruby)\b"
+_TEE_FILE_WORD_RE = re.compile(_TEE_WORD + "|" + _FILE_WORD)
+_SED_WORD_RE = re.compile(_SED_WORD)
+_INPLACE_FLAG_RE = re.compile(r"-[a-zA-Z]*i\b")
+_GIT_MUTATING_RE = re.compile(_GIT_MUTATING)
+_INTERP_WORD_RE = re.compile(_INTERP_WORD)
+_SHELL_WORDS = ("sh", "bash", "zsh", "dash", "ksh")     # the shells _shell_commands follows
+# A line the lexer does not read reliably (the note above): a heredoc or here-string,
+# `$'…'`, a command substitution, a `${` that holds a `{` or never closes. A bracket
+# outside quotes is found in _verb_is_run, by what the lexer's words no longer hold.
+_UNREAD_LINE_RE = re.compile(r"<<|\$'|\$\(|`|\$\{[^}]*(?:\{|$)")
+_UNREAD_WORD_RE = re.compile(r"[{}*?\[]")               # a glob, a brace expansion
+
+
+def _run_word_indexes(texts):
+    """Indexes of the words a simple command may run. The first is _run_word_index's.
+    A wrapper flag may take a value the lexer's table does not know (`sudo -c staff rm`,
+    `doas -a style cp`), and then that value is the word _run_word_index returns. So while
+    the word before a candidate is a flag, the next word that is not a flag counts too."""
+    out, k = [], _run_word_index(texts)
+    while k is not None:
+        out.append(k)
+        if k == 0 or not texts[k - 1].startswith("-"):
+            break
+        j = k + 1
+        while j < len(texts) and texts[j].startswith("-"):
+            j += 1
+        nxt = _run_word_index(texts[j:])
+        k = None if nxt is None else j + nxt
+    return out
+
+
+def _git_subcommand(rest):
+    """(subcommand, the words after it) from the words that follow `git`, past git's own
+    flags. ("", []) when there is none."""
+    i = 0
+    while i < len(rest) and rest[i].startswith("-"):
+        i += 2 if rest[i] in _GIT_GLOBAL_VALUE_FLAGS else 1
+    return (rest[i], rest[i + 1:]) if i < len(rest) else ("", [])
+
+
+def _script_given(head, rest):
+    """The script a shell is handed on its own line with `-c` (`-lc`, `-ec`), or the one
+    `eval` is handed as its words. None when the line itself holds no script."""
+    if head == "eval":
+        return " ".join(rest[1:] if rest[:1] == ["--"] else rest)
+    for m in range(len(rest) - 1):
+        if rest[m].startswith("-") and not rest[m].startswith("--") and "c" in rest[m][1:]:
+            return rest[m + 1]
+    return None
+
+
+def _verb_is_run(scan, path):
+    """True unless the lexer shows that every verb the net found on this line is only
+    named and never run against `path`, the compiled path shape (see the note above).
+    False is the one answer that changes a verdict, so it is given only when every
+    command word on the line was read."""
+    if _UNREAD_LINE_RE.search(scan):
+        return True
+    # This line's own commands only. A script handed to `sh -c` or `eval` is read below,
+    # as a line of its own, so that a bracket quoted inside one is never counted twice.
+    commands = _shell_commands(scan, _LEX_MAX_DEPTH)
+    held = "".join(w[0] for words in commands for w in words)
+    if scan.count("(") != held.count("(") or scan.count(")") != held.count(")"):
+        return True                            # a bracket outside quotes
+    for words in commands:
+        texts = [w[0] for w in words]
+        for k in _run_word_indexes(texts):
+            word = texts[k]
+            if words[k][1] or (word not in ("[", "[[") and _UNREAD_WORD_RE.search(word)):
+                return True                    # a command word the hook cannot read
+            head, rest = word.rsplit("/", 1)[-1], texts[k + 1:]
+            no_script = all(t.startswith("-") for t in rest)
+            if head == "eval" or head == "su" or head in _SHELL_WORDS:
+                script = _script_given(head, rest)
+                if head == "su" and script is None:
+                    return True                # a shell, and no script the hook can read
+                if (no_script and head != "eval") or (script and _verb_is_run(script, path)):
+                    return True                # its script comes down a pipe, or runs the verb
+                continue                       # a script FILE: neither test ever read inside one
+            if _INTERP_WORD_RE.search(head):
+                if no_script:
+                    return True                # its program comes down a pipe
+                armed, where = True, rest
+            elif head == "git" or head.startswith("git-"):
+                sub, where = _git_subcommand(rest) if head == "git" else (head[4:], rest)
+                armed = bool(_GIT_MUTATING_RE.search(sub))
+            elif _SED_WORD_RE.search(head):
+                armed, where = any(_INPLACE_FLAG_RE.match(t) for t in rest), rest
+            elif _TEE_FILE_WORD_RE.search(head):
+                armed, where = True, rest
+            else:
+                continue
+            if armed and path.search(" ".join(where)):
+                return True
+    return False
+
+
+class _MutateRe:
+    """What `_mutate_re` returns. `.search(scan)` is true when the prose-stripped command
+    would mutate a path of the shape: a redirect INTO it, or a verb arm that matches the
+    text and that `_verb_is_run` finds run against it."""
+
+    def __init__(self, path_re: str):
+        self._redirect = re.compile(r">>?\s*['\"]?[^\s'\"|&;<>]*?" + path_re)   # INTO the path
+        self._named = re.compile(
+            _TEE_WORD + r"[^|;&]*?" + path_re +                               # tee it
+            "|" + _SED_WORD + r"[^|;&]*\s-[a-zA-Z]*i\b[^|;&]*?" + path_re +    # sed -i / perl -i
+            "|" + _FILE_WORD + r"[^|;&]*?" + path_re +
+            "|" + r"\bgit\b[^|;&]*" + _GIT_MUTATING + r"[^|;&]*?" + path_re +
+            "|" + _INTERP_WORD + r"[^|;&]*?" + path_re)                        # interpreter
+        self._path = re.compile(path_re)
+
+    def search(self, scan: str) -> bool:
+        return bool(self._redirect.search(scan) or (
+            self._named.search(scan) and _verb_is_run(scan, self._path)))
+
+
 def _mutate_re(path_re: str):
     """The write/mutation operator scaffold, aimed at whatever path shape is
     passed in. Factored out (behavior-identical for self-protection) so the
     pipeline's grader-path guard applies the SAME operator net to the risk-listed
     paths instead of growing a second, drifting copy."""
-    return re.compile(
-        r">>?\s*['\"]?[^\s'\"|&;<>]*?" + path_re +                     # redirect INTO the path
-        r"|\btee\b[^|;&]*?" + path_re +                                # tee it
-        r"|\b(?:sed|perl)\b[^|;&]*\s-[a-zA-Z]*i\b[^|;&]*?" + path_re + # sed -i / perl -i
-        r"|\b(?:cp|mv|rm|ln|install|truncate|dd|shred|unlink|chmod|chown|awk)\b[^|;&]*?" + path_re +
-        r"|\bgit\b[^|;&]*\b(?:checkout|restore|reset|clean|stash|apply|rm|mv)\b[^|;&]*?" + path_re +
-        r"|\b(?:python3?|node|deno|ruby)\b[^|;&]*?" + path_re          # interpreter naming it
-    )
+    return _MutateRe(path_re)
 
 
 _SELF_MUTATE_RE = _mutate_re(_SELF_PROT)
@@ -1957,6 +2107,17 @@ def _shell_commands(cmd, depth=0):
     end_cmd()
 
     out.extend(cmds)
+    # `find … -exec <command> ;` runs the command it is given: read it as one of its own.
+    for words_ in cmds:
+        texts = [w[0] for w in words_]
+        k = _command_word_index(texts)
+        if k is None or texts[k].rsplit("/", 1)[-1] != "find":
+            continue
+        for m in range(k + 1, len(texts)):
+            if texts[m] in ("-exec", "-execdir", "-ok", "-okdir"):
+                end = next((e for e in range(m + 1, len(texts)) if texts[e] in (";", "+")),
+                           len(texts))
+                out.append(words_[m + 1:end])
     if depth < _LEX_MAX_DEPTH:
         for body in subs:
             out.extend(_shell_commands(body, depth + 1))
@@ -1967,7 +2128,7 @@ def _shell_commands(cmd, depth=0):
             if k is None:
                 continue
             head = texts[k].rsplit("/", 1)[-1]
-            if head in ("sh", "bash", "zsh", "dash", "ksh"):
+            if head in ("sh", "bash", "zsh", "dash", "ksh", "su"):
                 for m in range(k + 1, len(texts) - 1):
                     if texts[m] == "-c" or (texts[m].startswith("-") and not texts[m].startswith("--")
                                             and "c" in texts[m][1:]):
@@ -1978,26 +2139,57 @@ def _shell_commands(cmd, depth=0):
     return out
 
 
-_ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-_PREFIX_WORDS = frozenset({"command", "builtin", "exec", "nohup", "time", "env", "sudo",
-                           "!", "{", "}", "if", "then", "else", "elif", "do", "while",
-                           "until", "xargs"})
+# What stands before the word a command runs (lexer gaps closed 2026-12-24). A wrapper is
+# known by the last part of its path. Each names its options that take the NEXT word as their
+# value, and how many words of its own come before the command (`timeout 300 <command>`), so
+# neither is mistaken for the command and the command is never skipped as a value. An option
+# not listed takes one word. `NAME+=x` and `NAME[i]=x` are assignments too, and a name may
+# hold any letter (zsh takes `é=1` as one under a UTF-8 locale). Still not
+# followed: a wrapper not in this table (`flock`, `chrt`, `taskset`, `strace`, `parallel`), a
+# command a wrapper takes as ONE string (`env -S`, `watch`, `ssh`, `trap`, an alias) and a
+# function's body. Every guard that asks which word a command runs has those gaps.
+_ASSIGNMENT_RE = re.compile(r"^[^\W\d]\w*(?:\[[^\]]*\])?\+?=")
+_WRAPPERS = {
+    "command": ((), 0), "builtin": ((), 0), "nohup": ((), 0), "noglob": ((), 0),
+    "nocorrect": ((), 0), "coproc": ((), 0), "busybox": ((), 0), "setsid": ((), 0),
+    "exec": (("-a",), 0),
+    "time": (("-o", "-f", "--output", "--format"), 0),
+    "env": (("-u", "-C", "-S", "-P", "--unset", "--chdir", "--split-string"), 0),
+    "sudo": (("-u", "-g", "-C", "-h", "-p", "-r", "-t", "-T", "-U", "-D", "-R", "--user",
+              "--group", "--host", "--prompt", "--role", "--type", "--chdir", "--chroot",
+              "--other-user", "--close-from", "--command-timeout"), 0),
+    "doas": (("-u", "-C"), 0),
+    "xargs": (("-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a", "-J", "-R", "-S",
+               "--max-args", "--max-procs", "--max-chars", "--delimiter", "--arg-file",
+               "--process-slot-var"), 0),
+    "timeout": (("-s", "-k", "--signal", "--kill-after"), 1),
+    "nice": (("-n", "--adjustment"), 0),
+    "ionice": (("-c", "-n", "--class", "--classdata"), 0),
+    "caffeinate": (("-t", "-w"), 0),
+    "stdbuf": (("-i", "-o", "-e", "--input", "--output", "--error"), 0),
+    "arch": (("-arch", "-e", "-d"), 0),
+}
+_PREFIX_WORDS = frozenset(_WRAPPERS) | frozenset({
+    "!", "{", "}", "if", "then", "else", "elif", "do", "while", "until"})
 
 
 def _command_word_index(texts):
     """Index of the word a simple command actually runs, past `VAR=x` assignments
-    and wrapper words (`env`, `command`, `sudo`, `time`, …), or None."""
+    and wrapper words (`env`, `command`, `sudo`, `timeout 300`, …), or None."""
     k = 0
     while k < len(texts):
         t = texts[k]
         if _ASSIGNMENT_RE.match(t):
             k += 1
             continue
-        if t in _PREFIX_WORDS:
+        name = t.rsplit("/", 1)[-1]
+        if name in _PREFIX_WORDS:
+            valued, own = _WRAPPERS.get(name, ((), 0))
             k += 1
             # a wrapper's own flags (`env -i`, `sudo -u x`) are not the command
             while k < len(texts) and texts[k].startswith("-"):
-                k += 2 if texts[k] in ("-u", "-g", "-C") else 1
+                k += 2 if texts[k] in valued else 1
+            k += own
             continue
         return k
     return None
@@ -2083,22 +2275,9 @@ def _marker_scrubbed(texts):
 
 
 def _run_word_index(texts):
-    """Index of the word a simple command runs: past `VAR=x` assignments and wrapper
-    words, including a wrapper named by its path (`/usr/bin/env`) and the flags that
-    take an argument (`env --unset M`). None when there is no such word."""
-    k = 0
-    while k < len(texts):
-        t = texts[k]
-        if _ASSIGNMENT_RE.match(t):
-            k += 1
-            continue
-        if t.rsplit("/", 1)[-1] in _PREFIX_WORDS:
-            k += 1
-            while k < len(texts) and texts[k].startswith("-"):
-                k += 2 if texts[k] in _WRAPPER_ARG_FLAGS else 1
-            continue
-        return k
-    return None
+    """Index of the word a simple command runs, or None. One reading for every guard: see
+    _command_word_index."""
+    return _command_word_index(texts)
 
 
 def _gated_script_run(texts):
@@ -2165,7 +2344,9 @@ def _marker_scrub_block(cmd):
 #
 # Advisory, like every Bash pattern guard (docs/SECURITY.md). These get past it: a tool
 # named by a variable (`$PM install x`; a variable in its path alone does not hide it,
-# `$DIR/npm install x` is judged), an install inside a script or a package.json script, a value
+# `$DIR/npm install x` is judged), an install inside a script or a package.json script, an
+# install behind a wrapper the lexer's table does not list or inside a string another command
+# runs (`flock`, `parallel`, `env -S`, `watch`, `ssh`: see _WRAPPERS), a value
 # flag this table does not know placed before the subcommand, a tool or a subcommand
 # this table does not list (`pip download`, `go run pkg@version`, `deno run <url>`, a
 # system package manager such as `apt-get`), and a lockfile entry written by hand and

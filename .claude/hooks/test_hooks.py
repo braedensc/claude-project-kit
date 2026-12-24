@@ -3188,6 +3188,9 @@ def main():
         ("commit via git -C into the MAIN checkout blocked (KIT-237)",
          desk(at(bash(f"git -C {desk_root} commit -F /tmp/msg.txt"), desk_wt), desk_wt),
          BLOCK, desk_hook, desk_env, desk_wt),
+        ("commit via git -C into the MAIN checkout behind `timeout 60` blocked (a wrapper)",
+         desk(at(bash(f"timeout 60 git -C {desk_root} commit -F /tmp/msg.txt"), desk_wt),
+              desk_wt), BLOCK, desk_hook, desk_env, desk_wt),
         ("commit via git -C into a folder of the MAIN checkout blocked",
          desk(at(bash(f"git -C {desk_root}/.claude commit -m x"), desk_wt), desk_wt),
          BLOCK, desk_hook, desk_env, desk_wt),
@@ -3334,6 +3337,160 @@ def main():
             f"cat {os.path.join(feat_root, '.claude/hooks/pre-tool-use.py')} > /tmp/x"), ALLOW, feat_hook),
         ("rm /tmp/junk beside a hook mention allowed (rm targets junk, not the hook)", bash(
             f"rm /tmp/junk && cat {os.path.join(feat_root, '.claude/hooks/pre-tool-use.py')}"), ALLOW, feat_hook),
+
+        # ── a verb counts where the line RUNS it, not where the line only NAMES it ──
+        # 2026-12-23: every verb arm matched its word anywhere on the line. These three
+        # reads were refused that day, by a search pattern and by a folder that held the
+        # word `install`. Each must be ALLOWED.
+        ("git grep whose pattern names installs over a hook allowed (a pattern runs nothing)",
+         bash("git grep -nE 'npm (install|ci)|yarn (add|install)' -- "
+              ".claude/hooks/session-start.py"), ALLOW, feat_hook),
+        ("cat of a hook under a folder named install-guard allowed (a folder is no command)", bash(
+            "cat " + os.path.join(feat_root, "worktrees/install-guard/.claude/hooks/pre-tool-use.py")
+            + " > /tmp/x"), ALLOW, feat_hook),
+        ("sed -n of a hook under a folder named install-guard allowed (no in-place flag)", bash(
+            "sed -n '660,690p' "
+            + os.path.join(feat_root, "worktrees/install-guard/.claude/hooks/pre-tool-use.py")),
+         ALLOW, feat_hook),
+        # The same fault in every other arm: a word a command is GIVEN is not a command.
+        ("grep for the bare word install over a hook allowed (file-verb arm)", bash(
+            f"grep -n install {os.path.join(feat_root, '.claude/hooks/pre-tool-use.py')}"),
+         ALLOW, feat_hook),
+        ("grep for tee over the stop hook allowed (tee arm)",
+         bash("grep -c tee .claude/hooks/stop-pr-check.py"), ALLOW, feat_hook),
+        ("grep for 'sed -i' over a hook allowed (sed arm)",
+         bash("grep -n 'sed -i' .claude/hooks/pre-tool-use.py"), ALLOW, feat_hook),
+        ("grep for python3 over settings.json allowed (interpreter arm)",
+         bash("grep -n python3 .claude/settings.json"), ALLOW, feat_hook),
+        ("git log --grep=reset over a hook allowed (git arm: the subcommand is log)",
+         bash("git --no-pager log --oneline --grep=reset -- .claude/hooks/pre-tool-use.py"),
+         ALLOW, feat_hook),
+        ("git diff of a branch named fix/clean-up over a hook allowed (git arm)",
+         bash("git diff fix/clean-up -- .claude/hooks/pre-tool-use.py"), ALLOW, feat_hook),
+        ("python on one line and a read of settings.json on the next allowed",
+         bash("python3 .claude/hooks/test_hooks.py\ngit status --short .claude/settings.json"),
+         ALLOW, feat_hook),
+        ("rm of a junk file on one line and a read of the hook on the next allowed",
+         bash("rm /tmp/junk\ncat .claude/hooks/pre-tool-use.py"), ALLOW, feat_hook),
+        ("a comment that names rm and a hook allowed (a comment runs nothing)",
+         bash("ls  # then rm the stale copy of .claude/hooks/pre-tool-use.py"), ALLOW, feat_hook),
+        ("a `[ -f hook ]` test beside a grep for a verb allowed (`[` is read as a command)",
+         bash("[ -f .claude/hooks/pre-tool-use.py ] && grep -n install .claude/hooks/pre-tool-use.py"),
+         ALLOW, feat_hook),
+        ("a tool under a folder named install, given a hook, allowed (its file name is the command)",
+         bash("/opt/install/bin/lint .claude/hooks/pre-tool-use.py"), ALLOW, feat_hook),
+        ("a line the lexer cannot read, with no verb aimed at a hook, allowed (the second "
+         "test never refuses on its own)",
+         bash("echo \"$(date)\" && cat .claude/hooks/pre-tool-use.py"), ALLOW, feat_hook),
+        # …and every real mutation stays refused: the verb as the command, by its name or
+        # by a path to it, behind each wrapper and inside each construct the lexer follows.
+        ("install(1) over the hook blocked", bash(
+            f"install -m 755 x {os.path.join(feat_root, '.claude/hooks/pre-tool-use.py')}"),
+         BLOCK, feat_hook),
+        ("sudo install over the hook blocked", bash(
+            f"sudo install -m 755 x {os.path.join(feat_root, '.claude/hooks/pre-tool-use.py')}"),
+         BLOCK, feat_hook),
+        ("xargs install over the hook blocked", bash(
+            f"echo x | xargs install -m 755 x {os.path.join(feat_root, '.claude/hooks/pre-tool-use.py')}"),
+         BLOCK, feat_hook),
+        # A verb behind a wrapper the lexer follows is still the command that runs.
+        *[("`%s` over the hook blocked (the verb runs behind a wrapper)" % c, bash(
+            c % os.path.join(feat_root, ".claude/hooks/pre-tool-use.py")), BLOCK, feat_hook)
+          for c in (
+            "timeout 5 rm %s",
+            "timeout -k 1 5 rm %s",
+            "nice -n 5 cp /tmp/new.py %s",
+            "doas install -m 755 x %s",
+            "stdbuf -o L tee %s",
+            "caffeinate -t 60 mv /tmp/new.py %s",
+            "arch -arch arm64 rm %s",
+            "ionice -c 2 rm %s",
+            "noglob rm %s",
+            "sudo -S rm %s",
+            "sudo -h host rm %s",
+            "exec -a x rm %s",
+            "sudo -c staff rm %s",           # an option the table does not know takes a value
+            "echo x | xargs -I {} rm %s",
+            "su -c 'rm %s'",
+            "su root -c 'rm %s'",
+            "su root rm %s",
+            "find . -maxdepth 0 -exec rm %s \\;",
+            "find . -maxdepth 0 -execdir rm %s {} +",
+            "timeout 5 sh -c 'rm %s'",
+            "timeout 10 python3 %s",
+        )],
+        *[("`%s` of the hook allowed (the command behind the wrapper is a read)" % c, bash(
+            c % os.path.join(feat_root, ".claude/hooks/pre-tool-use.py")), ALLOW, feat_hook)
+          for c in (
+            "timeout 5 grep -n install %s",
+            "nice -n 5 grep -n rm %s",
+            "find . -name install -exec cat %s \\;",
+            "echo rm | xargs -n 1 grep -n install %s",
+            "find . -maxdepth 0 -exec rm /tmp/junk \\; -newer %s",    # the command ends at `;`
+            "find . -maxdepth 0 -exec rm /tmp/junk {} + -newer %s",   # or at `+`
+        )],
+        ("xargs -n 1 install over the hook blocked (a flag's value does not hide the command)",
+         bash("echo x | xargs -n 1 install -m 755 x .claude/hooks/pre-tool-use.py"),
+         BLOCK, feat_hook),
+        ("/usr/bin/install over the hook blocked (the command named by a path to it)",
+         bash("/usr/bin/install -m 755 x .claude/hooks/pre-tool-use.py"), BLOCK, feat_hook),
+        ("sh -c 'install …' over the hook blocked",
+         bash("sh -c 'install -m 755 x .claude/hooks/pre-tool-use.py'"), BLOCK, feat_hook),
+        ("/usr/bin/env bash -lc 'cp …' over the stop hook blocked (a wrapper named by its path)",
+         bash("/usr/bin/env bash -lc 'cp evil.py .claude/hooks/stop-pr-check.py'"),
+         BLOCK, feat_hook),
+        ("eval -- '<script>' that removes the hook blocked",
+         bash("eval -- 'rm .claude/hooks/pre-tool-use.py'"), BLOCK, feat_hook),
+        ("a $(…) that removes the hook blocked",
+         bash("x=$(rm .claude/hooks/pre-tool-use.py)"), BLOCK, feat_hook),
+        ("git -C <dir> checkout -- hook blocked (git's own flags come before the subcommand)",
+         bash("git -C /repo checkout HEAD~1 -- .claude/hooks/pre-tool-use.py"), BLOCK, feat_hook),
+        ("git-checkout, the dashed name, over the hook blocked",
+         bash("git-checkout HEAD~1 -- .claude/hooks/pre-tool-use.py"), BLOCK, feat_hook),
+        # Where the lexer cannot read what runs, the old whole-line verdict stands.
+        ("python heredoc that names the hook blocked (the lexer drops a heredoc's text)",
+         bash("python3 - <<'EOF'\nopen('.claude/hooks/pre-tool-use.py', 'w').write('')\nEOF"),
+         BLOCK, feat_hook),
+        ("prose in a heredoc keeps the old verdict (the fallback is the whole line, on purpose)",
+         bash("cat > /tmp/n.md <<'EOF'\nrm .claude/hooks/pre-tool-use.py\nEOF"), BLOCK, feat_hook),
+        ("a script piped into sh blocked (sh has no script on its own line)",
+         bash("echo 'rm .claude/hooks/pre-tool-use.py' | sh"), BLOCK, feat_hook),
+        ("a program piped into python blocked (python has no script on its own line)",
+         bash("printf 'import os; os.unlink(\".claude/hooks/pre-tool-use.py\")' | python3"),
+         BLOCK, feat_hook),
+        ("eval of a variable blocked (a command word the hook cannot read)",
+         bash("c='rm .claude/hooks/pre-tool-use.py'; eval \"$c\""), BLOCK, feat_hook),
+        ("brace expansion as the command word blocked (it expands to rm and the hook)",
+         bash("{rm,.claude/hooks/pre-tool-use.py}"), BLOCK, feat_hook),
+        # Each of these put the lexer out of step with bash or zsh when it was measured
+        # (2026-12-23): the shell runs the `rm`, the lexer reads it as text. So the line
+        # is not put to the lexer at all.
+        ("$'…' quoting keeps the old verdict (the lexer does not model it)",
+         bash("echo $'it\\'s' ; rm .claude/hooks/pre-tool-use.py"), BLOCK, feat_hook),
+        ("a $(…) with nested quotes keeps the old verdict (the lexer miscounts its end)",
+         bash("echo \"$(echo \"$(echo \"it's\")\")\"; rm .claude/hooks/pre-tool-use.py"),
+         BLOCK, feat_hook),
+        ("a $(…) that holds a case keeps the old verdict (its `)` ends the count early)",
+         bash(": $(true && case x in x) git checkout HEAD~1 -- .claude/hooks/pre-tool-use.py ;; esac)"),
+         BLOCK, feat_hook),
+        ("nested backticks keep the old verdict",
+         bash("echo \"`echo \\`echo x\\``\" ; rm .claude/hooks/pre-tool-use.py"), BLOCK, feat_hook),
+        ("a bracket outside quotes keeps the old verdict (zsh reads `old(N)` as a glob, so "
+         "the hook still belongs to rm)",
+         bash("rm -f old(N) .claude/hooks/pre-tool-use.py"), BLOCK, feat_hook),
+        ("a # inside brackets keeps the old verdict (a glob to zsh, a comment to the lexer)",
+         bash("echo (#b) & rm .claude/hooks/pre-tool-use.py"), BLOCK, feat_hook),
+        ("a bracket quoted inside a nested script does not stand in for a bare one",
+         bash("rm -f old(N) .claude/hooks/pre-tool-use.py; sh -c 'echo \"()\"'"),
+         BLOCK, feat_hook),
+        ("an assignment written with += before rm blocked (rm is still the command)",
+         bash("PATH+=:/x rm .claude/hooks/pre-tool-use.py"), BLOCK, feat_hook),
+        ("an assignment to a name with a letter outside ASCII before rm blocked (zsh takes it)",
+         bash("\u00e9=1 rm .claude/hooks/pre-tool-use.py"), BLOCK, feat_hook),
+        ("an assignment to an array element before rm blocked",
+         bash("a[0]=x rm .claude/hooks/pre-tool-use.py"), BLOCK, feat_hook),
+        ("a ${ that holds a { keeps the old verdict (the lexer reads on past its end)",
+         bash("echo ${X:-{} ; rm .claude/hooks/pre-tool-use.py ; echo }"), BLOCK, feat_hook),
 
         # ── KIT-603: every file a hook command in the settings runs is protected ──
         # A hook a project wires itself runs outside the Bash sandbox like the kit's own,
@@ -3891,6 +4048,108 @@ def main():
             "command -V yarn",                               # looks the tool up, runs nothing
             "go install -ldflags=-X=main.owner=a@b ./cmd/tool",  # the @ is inside an option
         )],
+        # What stands before the command (2026-12-24): a wrapper, its options that take a
+        # value, its own words, an assignment. Each of these was allowed before.
+        *[("install guard, behind a wrapper: `%s` blocked" % c, bash(c), BLOCK, HOOK) for c in (
+            "timeout 300 npm install left-pad",              # a wrapper with a word of its own
+            "timeout -s KILL 300 npm install left-pad",      # and an option that takes a value
+            "timeout 300 npx cowsay",
+            "timeout 60 pip install requests",
+            "nice npm install left-pad",
+            "nice -n 5 npm install left-pad",
+            "nice brew install wget",
+            "doas npm install left-pad",
+            "doas -u root npm install left-pad",
+            "caffeinate -i npm install left-pad",
+            "caffeinate -t 60 npm install left-pad",
+            "stdbuf -oL npm install left-pad",
+            "stdbuf -o L npm install left-pad",
+            "arch -arm64 npm install left-pad",
+            "arch -arch arm64 npm install left-pad",
+            "ionice -c 2 npm install left-pad",
+            "setsid npm install left-pad",
+            "noglob npm install left-pad",
+            "nocorrect npm install left-pad",
+            "coproc npm install left-pad",
+            "busybox npm install left-pad",
+            "/usr/bin/timeout 300 npm install left-pad",     # a wrapper named by its path
+            "timeout 5 nice sudo -u root env A=1 npm install left-pad",   # one inside another
+            "sudo -S npm install left-pad",                  # a sudo option that takes NO value
+            "sudo -h host npm install left-pad",             # and one that takes one
+            "exec -a x npm install left-pad",
+            "time -o /tmp/t npm install left-pad",
+            "echo x | xargs -n 1 npm install left-pad",      # xargs options that take a value
+            "echo x | xargs -I {} npm install left-pad",
+            "echo x | xargs -P 4 -L 1 npm install left-pad",
+            "PATH+=:/x npm install left-pad",                # NAME+=value is an assignment
+            "a[0]=x npm install left-pad",                   # and so is NAME[i]=value
+            "\u00e9=1 npm install left-pad",                 # a name zsh takes, outside ASCII
+            "command npm install left-pad",
+            "builtin npm install left-pad",
+            "nohup npm install left-pad",
+            "/usr/bin/env sh -c 'npm install left-pad'",     # env by its path, then a shell string
+            "su -c 'npm install left-pad'",                  # su runs the string it is given
+            "su root -c 'npm install left-pad'",
+            "find . -maxdepth 0 -exec npm install left-pad ;",
+            "find . -maxdepth 0 -exec npm install left-pad \\;",
+            "find . -maxdepth 0 -execdir npm install left-pad {} +",
+            "find . -name x -ok npm install left-pad \\; -print",
+            "find . -name x -okdir npm install left-pad \\;",
+        )],
+        # Every option of a wrapper that takes the next word as its value: the word after
+        # the value (`v`) is the command. One case for each row of the hook's table.
+        *[("install guard, a wrapper's option with a value: `%s` blocked" % c, bash(c), BLOCK, HOOK)
+          for c in (
+            "exec -a v npm install left-pad", "time -o v npm install left-pad",
+            "time -f v npm install left-pad", "time --output v npm install left-pad",
+            "time --format v npm install left-pad", "env -u v npm install left-pad",
+            "env -C v npm install left-pad", "env -S v npm install left-pad",
+            "env -P v npm install left-pad", "env --unset v npm install left-pad",
+            "env --chdir v npm install left-pad", "env --split-string v npm install left-pad",
+            "sudo -u v npm install left-pad", "sudo -g v npm install left-pad",
+            "sudo -C v npm install left-pad", "sudo -h v npm install left-pad",
+            "sudo -p v npm install left-pad", "sudo -r v npm install left-pad",
+            "sudo -t v npm install left-pad", "sudo -T v npm install left-pad",
+            "sudo -U v npm install left-pad", "sudo -D v npm install left-pad",
+            "sudo -R v npm install left-pad", "sudo --user v npm install left-pad",
+            "sudo --group v npm install left-pad", "sudo --host v npm install left-pad",
+            "sudo --prompt v npm install left-pad", "sudo --role v npm install left-pad",
+            "sudo --type v npm install left-pad", "sudo --chdir v npm install left-pad",
+            "sudo --chroot v npm install left-pad", "sudo --other-user v npm install left-pad",
+            "sudo --close-from v npm install left-pad",
+            "sudo --command-timeout v npm install left-pad", "doas -u v npm install left-pad",
+            "doas -C v npm install left-pad", "xargs -n v npm install left-pad",
+            "xargs -I v npm install left-pad", "xargs -P v npm install left-pad",
+            "xargs -L v npm install left-pad", "xargs -s v npm install left-pad",
+            "xargs -d v npm install left-pad", "xargs -E v npm install left-pad",
+            "xargs -a v npm install left-pad", "xargs -J v npm install left-pad",
+            "xargs -R v npm install left-pad", "xargs -S v npm install left-pad",
+            "xargs --max-args v npm install left-pad", "xargs --max-procs v npm install left-pad",
+            "xargs --max-chars v npm install left-pad", "xargs --delimiter v npm install left-pad",
+            "xargs --arg-file v npm install left-pad",
+            "xargs --process-slot-var v npm install left-pad",
+            "timeout -s v 300 npm install left-pad", "timeout -k v 300 npm install left-pad",
+            "timeout --signal v 300 npm install left-pad",
+            "timeout --kill-after v 300 npm install left-pad", "nice -n v npm install left-pad",
+            "nice --adjustment v npm install left-pad", "ionice -c v npm install left-pad",
+            "ionice -n v npm install left-pad", "ionice --class v npm install left-pad",
+            "ionice --classdata v npm install left-pad", "caffeinate -t v npm install left-pad",
+            "caffeinate -w v npm install left-pad", "stdbuf -i v npm install left-pad",
+            "stdbuf -o v npm install left-pad", "stdbuf -e v npm install left-pad",
+            "stdbuf --input v npm install left-pad", "stdbuf --output v npm install left-pad",
+            "stdbuf --error v npm install left-pad", "arch -arch v npm install left-pad",
+            "arch -e v npm install left-pad", "arch -d v npm install left-pad",
+        )],
+        *[("install guard, behind a wrapper: `%s` allowed" % c, bash(c), ALLOW, HOOK) for c in (
+            "timeout 300 npm ci",                            # the wrapper changes no verdict
+            "nice -n 5 npm ci",
+            "timeout 300 echo npm install left-pad",         # the command run is echo
+            "echo x | xargs -n 1 echo npm install",
+            "find . -name node_modules -exec ls {} ;",
+            "find . -name install -print",                   # no -exec: find runs nothing
+            "find . -exec npx \\; cowsay",                   # the command ends at `;`
+            "timeout 300",                                   # a wrapper with no command
+        )],
         *[("install guard, reading the command, in a project that has vitest: `%s` blocked" % c,
            in_app(c), BLOCK, HOOK) for c in (
             # npx options that take a value: the word after them is not the tool
@@ -4015,6 +4274,14 @@ def main():
         ("grader Bash: rm /tmp/junk beside a workflow mention allowed (targeting)",
          bash(f"rm /tmp/junk && cat {os.path.join(pl_root, '.github/workflows/ci.yml')}"),
          ALLOW, pl_hook),
+        # The same net, so the same rule: a verb counts where the line runs it (2026-12-23).
+        ("grader Bash: a grep that names rm over a workflow allowed (a pattern runs nothing)",
+         bash(f"grep -n rm {os.path.join(pl_root, '.github/workflows/ci.yml')}"),
+         ALLOW, pl_hook),
+        ("grader Bash: cp over a workflow behind xargs -n 1 blocked",
+         bash(f"echo x | xargs -n 1 cp evil.yml "
+              f"{os.path.join(pl_root, '.github/workflows/deploy.yml')}"),
+         BLOCK, pl_hook),
         ("grader Bash: UNPINNED session may sed -i a workflow",
          bash(f"sed -i 's/a/b/' {os.path.join(pl_nopin_root, '.github/workflows/ci.yml')}"),
          ALLOW, pl_nopin),
@@ -4812,6 +5079,11 @@ def main():
          bash("git config --get remote.origin.url"), ALLOW, feat_hook),
         ("config-anchor: cat .git/config allowed (reads are untouched)",
          bash("cat .git/config"), ALLOW, feat_hook),
+        # The same net, so the same rule: a verb counts where the line runs it (2026-12-23).
+        ("config-anchor: a grep that names rm over .git/config allowed (a pattern runs nothing)",
+         bash("grep -n 'rm' .git/config"), ALLOW, feat_hook),
+        ("config-anchor: cp over .git/config behind sudo blocked",
+         bash("sudo cp /tmp/c .git/config"), BLOCK, feat_hook),
         ("config-anchor: the documented branch rename allowed",
          bash("git branch -m fix/some-real-work"), ALLOW, feat_hook),
         ("config-anchor: an SSH URL containing ':main/' is not a refspec",
@@ -5007,6 +5279,17 @@ def main():
         ("stderr reason: self-protection help text",
          edit(os.path.join(feat_root, ".claude/hooks/pre-tool-use.py"), "x"),
          "protected hook file", feat_hook),
+        # Asserts the REASON: each of these must be refused by self-protection's own Bash
+        # arm, not by a neighbouring guard that happens to read the same line.
+        ("stderr reason: install(1) over the hook is self-protection's",
+         bash("xargs -n 1 install -m 755 x .claude/hooks/pre-tool-use.py"),
+         "would modify a protected hook file", feat_hook),
+        ("stderr reason: git -C <dir> checkout of the hook is self-protection's",
+         bash("git -C /repo checkout HEAD~1 -- .claude/hooks/pre-tool-use.py"),
+         "would modify a protected hook file", feat_hook),
+        ("stderr reason: a python heredoc that names the hook is self-protection's",
+         bash("python3 - <<'EOF'\nopen('.claude/hooks/pre-tool-use.py', 'w').write('')\nEOF"),
+         "would modify a protected hook file", feat_hook),
         ("stderr reason: internal error fails closed",
          {"tool_name": "Bash", "tool_input": ["ls"]}, "failing closed", HOOK),
         # Asserts the REASON, not just exit 2: the cross-worktree guard also blocks
