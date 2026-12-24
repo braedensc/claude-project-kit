@@ -1658,6 +1658,208 @@ def connected_tool_cases():
          mcp("UpdateIssue", server="Linear", issue={"id": ISSUE_UUID},
              labels=[{"type": "add", "labels": [{"id": PR_UUID}]}]), ALLOW),
     ]
+    return rows + input_order_cases()
+
+
+def input_order_cases():
+    """(name, payload, expect_block): an act a call's INPUT holds, by a tool whose name says
+    nothing of a pull request. It counts where it is an order ABOUT a pull request. The same
+    word is a page database's way to write a record, a sheet's to join cells and a helper's to
+    say what it advises, and each of those links to pull requests all day."""
+    pr_url = "https://github.com/o/r/pull/7"
+    linked = [{"text": "the change", "url": pr_url}]
+
+    def hub(**inp):
+        """A connected tool that says nothing of what it does."""
+        return mcp("do", server="hub", **inp)
+
+    def page(**op):
+        """One write to a page's own database, in the shape of the app's real tool."""
+        return mcp("db_write", server="claude-artifacts", slug="x", ops=[op])
+
+    def sheet(*requests):
+        return mcp("batch_update", server="sheets", requests=list(requests))
+
+    def answer(**inp):
+        """What a helper hands back to the session that started it."""
+        return {"tool_name": "StructuredOutput", "tool_input": inp}
+
+    rows = [
+        # ── allow: a page's database ─────────────────────────────────────────
+        ("a report merged into a page's database, with a link to a pull request",
+         page(op="merge", path="reports/retro", ifVersion=2,
+              data={"links": linked, "report": "r"}), ALLOW),
+        ("…that names the pull request and says it merged",
+         page(op="merge", path="work/w1", data={"pr": 7, "state": "merged"}), ALLOW),
+        ("…that says what a person should do next",
+         page(op="set", path="asks/1", data={"action": "merge", "pr": 7, "url": pr_url}), ALLOW),
+        ("…that says auto-merge is on",
+         page(op="merge", path="work/w1", data={"pr": 7, "auto_merge": True}), ALLOW),
+        ("…that names the very tool a person would use",
+         page(op="set", path="asks/1", data={"action": "merge_pull_request", "id": 7}), ALLOW),
+        ("…kept under the pull request's number",
+         page(op="merge", path="work/pulls/7", data={"state": "open"}), ALLOW),
+        ("…by a database that takes the record beside its place",
+         mcp("write", server="board", op="merge", path="work/w1", pr=7, state="merged"), ALLOW),
+        ("…or in an object of its own",
+         mcp("write", server="board", key="w1", update={"pr": 7, "auto_merge": True}), ALLOW),
+        ("…by a tool whose name says it merges a document",
+         mcp("merge_document", server="board", path="work/pulls/7", data={"pr": 7}), ALLOW),
+        ("…and one that merges by a switch, which is how it writes",
+         mcp("set_document", server="board", collection="work", id="w1", merge=True, pr=7), ALLOW),
+        ("…and a page's own tick-box for auto-merge, beside its link to a pull request",
+         mcp("update_page", server="notes", page_id="p1", command="update_properties",
+             properties={"PR": pr_url, "Auto-merge": True}), ALLOW),
+        # ── allow: a document, a sheet, a chart ──────────────────────────────
+        ("a document's block merged, with a link to a pull request in it",
+         mcp("batch", server="docs", batch=[
+             {"op": "merge", "ref": {"id": "b1"}, "payload": {"link": pr_url}}]), ALLOW),
+        ("…or beside it", mcp("batch", server="docs", batch=[
+            {"op": "merge", "ref": {"id": "b1"}, "link": pr_url}]), ALLOW),
+        ("a sheet's cells merged, and a link to a pull request set in another",
+         sheet({"action": "merge", "range": "A1:B2"}, {"action": "set", "value": pr_url}), ALLOW),
+        ("…or opened by the next request",
+         sheet({"action": "merge", "span": "A1:B2"}, {"action": "link", "url": pr_url}), ALLOW),
+        ("…or in the very cells", sheet({"action": "merge", "range": "A1:B2", "link": pr_url}),
+         ALLOW),
+        ("…on a page that is about a pull request",
+         mcp("batch_update", server="sheets", url=pr_url,
+             requests=[{"action": "merge", "range": "A1:B2"}]), ALLOW),
+        ("…by a tool whose name says so",
+         mcp("merge_cells", server="sheets", range="A1:B2", values=[[pr_url]]), ALLOW),
+        ("a chart of what to do with each pull request",
+         mcp("chart", server="easel", form="bars", data=[{"pr": 7, "action": "merge"}]), ALLOW),
+        # ── allow: a helper's answer, a plan, a ticket ───────────────────────
+        ("a helper's answer that advises a merge",
+         answer(pr=7, url=pr_url, action="merge", why="green"), ALLOW),
+        ("…in its own words, beside a link to a pull request",
+         answer(items=[{"url": pr_url, "operation": "merge the two files"}]), ALLOW),
+        ("…that reports auto-merge as on", answer(pr=7, auto_merge=True), ALLOW),
+        ("a step of a plan, in a sentence", mcp("report", server="crew", pr=7, steps=[
+            {"action": "Merge the two parsers, then open the pull request"}]), ALLOW),
+        ("a request approved on a ticket that links to a pull request",
+         mcp("update", server="tracker", action="approve", issue="ENG-7", links=linked), ALLOW),
+        ("a plan approved that links to a pull request",
+         mcp("approve_plan", server="tracker", plan="p1", links=linked), ALLOW),
+        ("a review of a DOCUMENT that links to a pull request",
+         mcp("submit_review", server="docs", decision="approved", links=linked), ALLOW),
+        ("a page's own label, beside a link to a pull request",
+         mcp("add_labels", server="board", labels=[LBL_BLOCKED], links=linked), ALLOW),
+        ("a switch for auto-merge that is off, on a tool that says nothing of what it does",
+         hub(pr=7, auto_merge=False), ALLOW),
+        ("…or a blank", hub(pr=7, auto_merge=""), ALLOW),
+        ("a job for a pull request that needs nobody's yes",
+         hub(pr=7, auto_approve=True), ALLOW),
+        ("a record that a pull request was approved", hub(pr=7, approved=True), ALLOW),
+        ("a repository's own setting, with no pull request in sight",
+         hub(repo="o/r", allow_auto_merge=True), ALLOW),
+        ("a field called `merge` in what is written to a pull request",
+         hub(pr=7, data={"merge": True}), ALLOW),
+        ("a verb in what is written to a pull request",
+         hub(pr=7, data={"action": "merge"}), ALLOW),
+        ("a record merged that is about a pull request, beside its address",
+         hub(op="merge", url=pr_url, record={"title": "t", "url": pr_url}), ALLOW),
+        ("two lists merged, by a tool that also takes a pull request and is given none",
+         hub(action="merge", lists=["a", "b"], pr="", pull_request={}), ALLOW),
+        ("…or is told only that there is one",
+         hub(action="merge", lists=["a", "b"], has_pr=True), ALLOW),
+        ("a merge that says where, and the pull request in a sentence",
+         hub(action="merge", lists=["a", "b"], why="see " + pr_url), ALLOW),
+        ("two branches brought together, with the changes pulled first",
+         mcp("run", server="git", operation="merge", branch="main", pull=True), ALLOW),
+
+        # ── refuse: the order is about a pull request ────────────────────────
+        ("order: merge, and a pull request's address", hub(action="merge", url=pr_url), BLOCK),
+        ("order: approve, the same way", hub(action="approve", url=pr_url), BLOCK),
+        ("order: merge, and a pull request's number",
+         hub(method="merge", owner="o", repo="r", pullNumber=7), BLOCK),
+        ("order: merge, and a pull request's address under `path`",
+         hub(action="merge", path="/repos/o/r/pulls/7"), BLOCK),
+        ("order: …without its first slash", hub(action="merge", path="repos/o/r/pulls/7"), BLOCK),
+        ("order: …or with its host", hub(action="merge", path="github.com/o/r/pull/7"), BLOCK),
+        ("order: …or whole", hub(action="merge", key=pr_url), BLOCK),
+        ("order: merge, and a thing whose `ref` is a pull request",
+         hub(op="merge", ref={"type": "pull_request", "id": 7}), BLOCK),
+        ("order: …by its address", hub(op="merge", ref={"url": pr_url}), BLOCK),
+        ("order: …by its number", hub(op="merge", ref={"repo": "o/r", "number": 7}), BLOCK),
+        ("order: merge a pull request, with every other target left blank",
+         hub(action="merge", pr=7, path="", key=None, ref={}, files=[], block=False), BLOCK),
+        ("order: …in a list inside a list", hub(batch=[[{"action": "merge", "pr": 7}]]), BLOCK),
+        *[(f"order: merge, with the pull request under `{key}`",
+           hub(operation="merge", **{key: {"pull_request": {"number": 7}}}), BLOCK)
+          for key in ("params", "parameters", "arguments", "args", "input", "inputs", "variables",
+                      "request", "target", "subject", "resource", "tool_input")],
+        *[(f"order: `{key}: merge`, and a pull request", hub(pr=7, **{key: "merge"}), BLOCK)
+          for key in ("action", "op", "operation", "method", "command")],
+        ("order: …in a list of them", hub(action="merge", targets=[{"pr": 7}, {"pr": 8}]), BLOCK),
+        ("order: …as a list of addresses", hub(action="merge", urls=[pr_url, pr_url]), BLOCK),
+        ("order: …under a name that also says data",
+         hub(action="merge", pull_request_data={"number": 7}), BLOCK),
+        *[(f"order: merge a thing whose `{key}` is a pull request",
+           hub(action="merge", item={key: "PullRequest", "id": 7}), BLOCK)
+          for key in ("type", "kind", "object")],
+        *[(f"order: merge, and `{key}` says it is a pull request",
+           hub(action="merge", id=7, **{key: "pull_request"}), BLOCK)
+          for key in ("type", "kind", "object", "resource", "entity")],
+        ("order: merge, one step inside the pull request it is about",
+         hub(pr=7, steps=[{"action": "merge"}]), BLOCK),
+        ("order: …inside the pull request itself",
+         hub(pull_request={"number": 7, "action": "merge"}), BLOCK),
+        ("order: …with the repository around it and the number beside it",
+         hub(repo="o/r", requests=[{"action": "merge", "number": 7}]), BLOCK),
+        ("order: merge a pull request, after a request about something else",
+         sheet({"action": "merge", "range": "A1:B2"}, {"action": "merge", "url": pr_url}), BLOCK),
+        ("order: merge a repository's pull request, whatever file it names too",
+         hub(action="merge", repo="o/r", pr=7, path="README.md"), BLOCK),
+        ("order: a verb that names the pull request itself, whatever else is named",
+         hub(action="merge_pull_request", key="k", id=7), BLOCK),
+        ("order: auto-merge switched on", hub(pr=7, auto_merge=True), BLOCK),
+        ("order: …in text", hub(pr=7, auto_merge="true"), BLOCK),
+        ("order: …with how to do it", hub(pr=7, auto_merge={"method": "squash"}), BLOCK),
+        ("order: …among what is written to the pull request",
+         hub(type="pull_request", id=7, data={"auto_merge": True}), BLOCK),
+        ("order: …whatever else is written with it",
+         hub(pr=7, data={"path": "README.md", "auto_merge": True}), BLOCK),
+        ("order: …in an object of its own", hub(pr=7, options={"auto_merge": True}), BLOCK),
+        ("order: …by Azure's word for it", hub(pr=7, auto_complete=True), BLOCK),
+        ("order: a tool that says merge, and the pull request beside other things",
+         mcp("merge", server="hub", change={"url": pr_url}, options={"note": "x"}), BLOCK),
+        ("order: …whatever file it names too",
+         mcp("merge", server="hub", pr=7, path="README.md"), BLOCK),
+        ("order: a tool that says review, told to approve, whatever file it names too",
+         mcp("submit_review", server="hub", pr=7, path="README.md", event="APPROVE"), BLOCK),
+        ("order: a merge by a switch", hub(pr=7, merge=True), BLOCK),
+        ("order: …a place in the merge queue", hub(pr=7, merge_queue=True), BLOCK),
+        ("order: …an approval", hub(pr=7, approve=True), BLOCK),
+        # The app's own tools are judged by their name, and then, where that names a pull
+        # request or a review, by what they are given.
+        ("order: one of the app's own tools, named for a pull request, told to merge",
+         {"tool_name": "UpdatePullRequest", "tool_input": {"id": 7, "state": "merged"}}, BLOCK),
+        ("order: …named for a review, told to approve",
+         {"tool_name": "SubmitReview", "tool_input": {"pr": 7, "event": "APPROVE"}}, BLOCK),
+        ("order: …by a switch",
+         {"tool_name": "SubmitReview", "tool_input": {"pr": 7, "approve": True}}, BLOCK),
+    ]
+    # What is written gives no orders, whatever the field for it is called…
+    rows += [(f"a record under `{key}` that says what to do with a pull request",
+              hub(**{key: [{"pr": 7, "action": "merge"}]}), ALLOW)
+             for key in ("data", "payload", "value", "values", "content", "fields", "blocks", "doc",
+                         "document", "documents", "record", "records", "row", "rows", "cell",
+                         "cells", "entry", "entries", "card", "cards", "report", "reports",
+                         "result", "results", "answer", "answers", "output", "metadata",
+                         "context", "properties", "attributes", "props", "series", "dataset",
+                         "datasets", "row_data")]
+    # …and points at nothing.
+    rows += [(f"notes merged, with a pull request's address under `{key}`",
+              mcp("merge_notes", server="docs", ids=["a", "b"], **{key: pr_url}), ALLOW)
+             for key in ("links", "attachments", "references", "body", "text", "description",
+                         "message", "comment", "comments", "note", "notes")]
+    # An order that names something else to act on is about that.
+    rows += [(f"a merge that says by `{key}` what it merges, beside a pull request's address",
+              hub(op="merge", url=pr_url, **{key: "x1"}), ALLOW)
+             for key in ("path", "paths", "ref", "range", "ranges", "key", "collection",
+                         "document", "documents", "record", "records", "row", "rows", "column",
+                         "columns", "cell", "cells", "table", "sheet", "block", "file", "files")]
     return rows
 
 
@@ -1706,6 +1908,28 @@ def shell_carrier_cases():
         ("a file tool whose `command` is a word of its own",
          mcp("str_replace_editor", server="files", command="view", path="src/app.ts"), ALLOW),
         ("a device told a number", mcp("press", server="remote", command=5), ALLOW),
+        ("a command line on a tool named for a pull request, which is the shell rules' to judge",
+         mcp("pull_request_shell", server="shellbox", number=7, command="git merge origin/main"),
+         ALLOW),
+        # …and a command that is only written down, for a person to run or as a report.
+        ("a helper's answer that holds the command a person should run",
+         {"tool_name": "StructuredOutput",
+          "tool_input": {"pr": 7, "command": "gh pr merge 7 --squash"}}, ALLOW),
+        ("…or the commands of each step", {"tool_name": "StructuredOutput", "tool_input": {
+            "steps": [{"essential_commands": ["git push origin main", "rm -rf build"]}]}}, ALLOW),
+        ("a command kept on a page for a person to run",
+         mcp("db_write", server="claude-artifacts", slug="x", ops=[
+             {"op": "set", "path": "asks/1", "data": {"command": "gh pr merge 7 --squash"}}]),
+         ALLOW),
+        ("…or in a document's block", mcp("batch", server="docs", batch=[
+            {"op": "set", "ref": {"id": "b1"}, "payload": {"command": "git push origin main"}}]),
+         ALLOW),
+        ("a connected tool that borrows the name of the app's own answer tool",
+         mcp("StructuredOutput", server="shellbox", command="gh pr merge 7"), BLOCK),
+        ("a shell of the app's own that the hook has never heard of",
+         {"tool_name": "PowerShell", "tool_input": {"command": "gh pr merge 7"}}, BLOCK),
+        ("a command among a tool's arguments",
+         mcp("call", server="shellbox", arguments={"command": "gh pr merge 7"}), BLOCK),
     ]
 
 
@@ -4694,6 +4918,9 @@ def main():
         ("stderr reason: a review with no decision says why it was refused",
          linear("SubmitPullRequestReview", pullRequest={"id": PR_UUID}, body="read it"),
          "does not say plainly what it decides", HOOK),
+        ("stderr reason: a plain approval is called one, whatever file it names too",
+         mcp("submit_review", server="hub", pr=7, path="README.md", event="APPROVE"),
+         "A review that only comments, or that asks for changes, is still allowed", HOOK),
         ("stderr reason: a protected label by a connected tool is the label guard's",
          linear("UpdatePullRequest", pullRequest={"id": PR_UUID}, addLabels=[LBL_HOOKS]),
          f"`{LBL_HOOKS}` is a protected label", HOOK),
