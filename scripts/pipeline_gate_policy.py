@@ -147,6 +147,12 @@ def whole_policies(io, repo, listed):
         if not (isinstance(doc, dict) and type(doc.get("id")) is int and doc["id"] == pid
                 and isinstance(doc.get("enforcement"), str) and isinstance(doc.get("rules"), list)):
             return None
+        # GitHub's API description (github/rest-api-description, the policy by id) makes `conditions`
+        # optional and nullable, an omitted one staying omitted: absent or null is every workflow.
+        cond = doc.get("conditions")
+        if cond is not None and not (isinstance(cond, dict)
+                                     and isinstance(cond.get("workflow_path", {}), dict)):
+            return None
         found.append(doc)
     return found
 
@@ -427,6 +433,13 @@ def selftest():
           (cmd_check(io, None), byid(io)), (EXIT_NOT, []))
     check("check: one unreadable policy beside a readable allow is UNKNOWN",
           checked({"meta": PUBLIC, "policies": [MADE, policy()], "by_id": {7: None}}), no)
+    for label, detail, want in (
+            ("absent", {k: v for k, v in MADE.items() if k != "conditions"}, (EXIT_OK, ALLOWED)),
+            ("null", dict(MADE, conditions=None), (EXIT_OK, ALLOWED)),
+            ("a list", dict(MADE, conditions=[]), no),
+            ("over a workflow_path that is a string", dict(MADE, conditions={"workflow_path": GATE}), no)):
+        check("check: a whole policy whose conditions are %s" % label,
+              checked({"meta": PUBLIC, "policies": [MADE], "by_id": {39694: detail}}), want)
     org = dict(policy(events=("push",), name="org"), source_type="Organization", source="acme")
     check("check: an inherited organisation policy is read the same way",
           checked({"meta": PUBLIC, "policies": [MADE, org]}), (EXIT_NOT, BLOCKED))
