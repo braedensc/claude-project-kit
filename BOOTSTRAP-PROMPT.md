@@ -185,7 +185,8 @@ human-only steps at the end.
 >
 > **Phase 5 — self-checks (all must pass before you call it done):**
 > - `python3 .claude/hooks/test_hooks.py` → 100% (with my stack's cases).
-> - `npm install` → husky live; then prove layer 2 the way git invokes it: stage a
+> - `npm ci` → husky live (the install guard lets you install only what the lockfile
+>   pins); then prove layer 2 the way git invokes it: stage a
 >   fake `ghp_` + 36-char token in a scratch file → commit must BLOCK; commit
 >   `.env.example` → must pass; confirm `.claude/audit.log` grew this session.
 >   (Non-Node project? Node ≥20 stays a prerequisite just for this commit-guard

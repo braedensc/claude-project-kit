@@ -247,7 +247,9 @@ non-negotiable product invariant a numbered slot here. -->
 
 1. **Claude Code hooks** (`PreToolUse`) — guard real-time tool calls; the model cannot
    bypass these, and cannot edit them: the hook scripts + `settings.json` are
-   self-protected (human-only — changes come as a terminal command you run).
+   self-protected (human-only — changes come as a terminal command you run). One of
+   them guards installs: a session installs only what the lockfile pins (`npm ci`), and
+   prints the command for you when a package must be added or updated.
 2. **Git pre-commit hooks** (Husky + secretlint) — guard commit contents locally
    (bypassable with `--no-verify`, caught by CI).
 3. **CI + branch protection** — the unbypassable gate on every PR.

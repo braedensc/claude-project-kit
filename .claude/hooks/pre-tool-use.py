@@ -2134,6 +2134,393 @@ def _marker_scrub_block(cmd):
     return (marker, script) if marker else None
 
 
+# ── Install guard: a session installs only what a lockfile already pins ───────
+# Added 2026-12-23. An install runs other people's code as this account: a package's
+# install scripts at once, and the package itself the first time anything imports it.
+# Under bypassPermissions a session could add a package, or run one straight from a
+# registry with npx, with no prompt. A model can also name a package that does not
+# exist, which is how a squatted name gets installed. So choosing WHICH code arrives is
+# the owner's step, like a merge:
+#
+#   allowed   each tool's lockfile-faithful install: `npm ci`, `pnpm install
+#             --frozen-lockfile`, `yarn install --immutable`, `bun install
+#             --frozen-lockfile`, `uv sync --locked`, `poetry install`, `pip install
+#             --require-hashes -r <file>`; and running a tool the project already has
+#             (`npx <tool>` found in a node_modules at or above the directory).
+#   blocked   adding, updating or re-resolving (`npm install [pkg]`, `npm update`,
+#             `npm audit fix`, `pip install`, `uv add`, `brew install`, …) and
+#             fetch-and-run (`npx <not installed>`, `pnpm dlx`, `uvx`, `pipx run`, …).
+#
+# Reads the RAW command through the shell lexer, so a grep pattern, a commit message or
+# an echo that only NAMES an install is one word of another command, never a command of
+# its own. Wrappers (`sudo`, `env`, `xargs`), `sh -c`, `$(…)`, `python -m pip` and
+# `corepack <tool>` are followed. The directory an `npx` runs in is the folder the call
+# says its shell starts in (the app's terminal has a `cwd` of its own), else the payload's
+# `cwd`, moved by each literal `cd` on the line.
+#
+# `--help` or `-h` allows a command only among the tool's own options, before the first
+# word that is not an option: `npm install --help` prints help and runs nothing. After
+# that word the flag belongs to what the command runs, so `npx cowsay --help` and
+# `uvx ruff --help` still fetch a package and run it, and are judged like any other.
+#
+# Advisory, like every Bash pattern guard (docs/SECURITY.md). These get past it: a tool
+# named by a variable (`$PM install x`; a variable in its path alone does not hide it,
+# `$DIR/npm install x` is judged), an install inside a script or a package.json script, a value
+# flag this table does not know placed before the subcommand, a tool or a subcommand
+# this table does not list (`pip download`, `go run pkg@version`, `deno run <url>`, a
+# system package manager such as `apt-get`), and a lockfile entry written by hand and
+# then installed with `npm ci`. It makes the ordinary path visible and the owner's. The
+# layers that hold are review of the lockfile diff, CI's own clean install,
+# `ignore-scripts`, and a sandbox with a network allowlist.
+INSTALL_GUARD_ON = True     # a project whose sessions may add packages sets this False
+INSTALL_HELP = (
+    "🔒 Blocked: `{what}` {why}. An install runs other people's code as this account, "
+    "so choosing which code arrives is the owner's step, like a merge. A session "
+    "installs only what a lockfile already pins.\n"
+    "  Allowed here: {allowed}\n"
+    "  If the package or the new version is needed: stop, and print the exact command "
+    "for the owner to run in their own terminal, with one line on why. In an unattended "
+    "session, ask in the ticket instead. Do not respell the command, and do not write "
+    "lockfile entries by hand."
+)
+_INSTALL_WHY = {
+    "add": "adds or changes a package",
+    "resolve": "can resolve new versions and rewrite the lockfile",
+    "fetch": "fetches a package from a registry and runs it",
+    "system": "installs software for the whole machine or account",
+    "dynamic": "takes its subcommand or its package from a variable the hook cannot read",
+    "notlocal": ("names a tool this project does not have installed, so it would be "
+                 "fetched from the registry and run"),
+    "nodir": ("runs in a directory the hook cannot read (a variable or a substitution), "
+              "so it cannot tell whether the tool is installed there"),
+}
+_NOTHING_ALLOWED = "nothing: this one is always the owner's step"
+_EXEC_ALLOWED = ("`npx --no <tool>` (it never downloads), a tool `npm ci` has installed "
+                 "in this project, or the tool run by its own name")
+_NPM_INSTALL = ("install", "i", "add", "in", "ins", "inst", "insta", "instal",
+                "isnt", "isnta", "isntal", "isntall")
+_EXEC_VALUE_FLAGS = ("-c", "--call", "-w", "--workspace", "--prefix", "--registry",
+                     "--cache", "--userconfig")
+_HELP_FLAGS = ("--help", "-h")
+# Per tool: `subs` maps a subcommand to its rule, or to a dict of the next word's rules
+# ("" = no further word). A subcommand that is not listed is allowed. Rules:
+#   ("install", flags)       blocked unless one of `flags` is given
+#   ("always", why)          blocked
+#   ("exec",)                blocked unless the tool it runs is already installed here
+#   ("operand", why)         blocked when a word follows (`npm init <initializer>`)
+#   ("has", text, why)       blocked when a word contains `text` (`go install x@v`)
+#   ("flag", flags, why)     blocked when one of `flags` comes before the first word
+_PKG_TOOLS = {
+    "npm": {
+        "allowed": "`npm ci` (it installs exactly what the lockfile pins)",
+        "value_flags": ("--prefix", "-C", "--workspace", "-w", "--cache", "--userconfig",
+                        "--globalconfig", "--registry", "--loglevel", "--tag", "--otp",
+                        "--before", "--omit", "--include", "--location", "--scope"),
+        "subs": dict(
+            [(a, ("install", ())) for a in _NPM_INSTALL]
+            + [(a, ("always", "add")) for a in ("update", "up", "upgrade", "udpate",
+                                                "install-test", "it", "dedupe", "ddp")]
+            + [(a, ("exec",)) for a in ("exec", "x")]
+            + [(a, ("operand", "fetch")) for a in ("init", "create", "innit")]
+            + [("audit", {"fix": ("always", "add")})]),
+    },
+    "npx": {"allowed": _EXEC_ALLOWED, "exec": True},
+    "bunx": {"allowed": _EXEC_ALLOWED, "exec": True},
+    "pnpx": {"allowed": _NOTHING_ALLOWED, "always": "fetch"},
+    "uvx": {"allowed": _NOTHING_ALLOWED, "always": "fetch"},
+    "pnpm": {
+        "allowed": "`pnpm install --frozen-lockfile`",
+        "value_flags": ("-C", "--dir", "--filter", "-F", "--store-dir", "--registry"),
+        "subs": {"add": ("always", "add"), "install": ("install", ("--frozen-lockfile",)),
+                 "i": ("install", ("--frozen-lockfile",)), "update": ("always", "add"),
+                 "up": ("always", "add"), "upgrade": ("always", "add"),
+                 "dlx": ("always", "fetch"), "create": ("always", "fetch")},
+    },
+    "yarn": {
+        "allowed": "`yarn install --immutable`",
+        "value_flags": ("--cwd", "--registry", "--cache-folder", "--modules-folder"),
+        "subs": {"": ("install", ("--immutable", "--frozen-lockfile", "--version", "-v")),
+                 "install": ("install", ("--immutable", "--frozen-lockfile")),
+                 "add": ("always", "add"), "up": ("always", "add"),
+                 "upgrade": ("always", "add"), "upgrade-interactive": ("always", "add"),
+                 "dlx": ("always", "fetch"), "create": ("always", "fetch"),
+                 "global": {"add": ("always", "system"), "upgrade": ("always", "system")}},
+    },
+    "bun": {
+        "allowed": "`bun install --frozen-lockfile`",
+        "value_flags": ("--cwd", "--config", "-c"),
+        "subs": {"add": ("always", "add"), "a": ("always", "add"),
+                 "install": ("install", ("--frozen-lockfile",)),
+                 "i": ("install", ("--frozen-lockfile",)), "update": ("always", "add"),
+                 "x": ("exec",), "create": ("always", "fetch"), "c": ("always", "fetch")},
+    },
+    "pip": {
+        "allowed": ("`pip install --require-hashes -r <file>` (every package pinned by "
+                    "its hash)"),
+        "value_flags": ("--proxy", "--cache-dir", "--log", "--python", "--cert",
+                        "--client-cert", "--trusted-host", "--retries", "--timeout",
+                        "--exists-action"),
+        "subs": {"install": ("install", ("--require-hashes",)), "wheel": ("always", "add")},
+    },
+    "uv": {
+        "allowed": "`uv sync --locked`",
+        "value_flags": ("--project", "--directory", "--config-file", "--cache-dir",
+                        "--python", "-p", "--color"),
+        "subs": {"add": ("always", "add"),
+                 "sync": ("install", ("--locked", "--frozen")),
+                 "lock": ("install", ("--check", "--locked")),
+                 "run": ("flag", ("--with", "--with-editable", "--with-requirements"), "add"),
+                 "pip": {"install": ("install", ("--require-hashes",)),
+                         "sync": ("install", ("--require-hashes",))},
+                 "tool": {"install": ("always", "system"), "run": ("always", "fetch"),
+                          "upgrade": ("always", "system")}},
+    },
+    "pipx": {
+        "allowed": _NOTHING_ALLOWED,
+        "subs": dict([(a, ("always", "system")) for a in ("install", "inject", "upgrade",
+                                                         "upgrade-all", "reinstall",
+                                                         "reinstall-all")]
+                     + [("run", ("always", "fetch"))]),
+    },
+    "poetry": {
+        "allowed": "`poetry install` (it installs what poetry.lock pins)",
+        "subs": {"add": ("always", "add"), "update": ("always", "add"),
+                 "lock": ("always", "add"),
+                 "self": {"add": ("always", "system"), "update": ("always", "system")}},
+    },
+    "conda": {
+        "allowed": _NOTHING_ALLOWED,
+        "subs": {"install": ("always", "system"), "create": ("always", "system"),
+                 "update": ("always", "system"), "upgrade": ("always", "system"),
+                 "env": {"create": ("always", "system"), "update": ("always", "system")}},
+    },
+    "brew": {
+        "allowed": _NOTHING_ALLOWED,
+        "subs": {"install": ("always", "system"), "reinstall": ("always", "system"),
+                 "upgrade": ("always", "system"), "tap": ("always", "system"),
+                 "bundle": {"": ("always", "system"), "install": ("always", "system")}},
+    },
+    "gem": {
+        "allowed": _NOTHING_ALLOWED,
+        "subs": {"install": ("always", "system"), "update": ("always", "system")},
+    },
+    "bundle": {
+        "allowed": "`bundle install` (it installs what Gemfile.lock pins)",
+        "subs": {"add": ("always", "add"), "update": ("always", "add")},
+    },
+    "cargo": {
+        "allowed": "`cargo build --locked`",
+        "subs": {"install": ("always", "system"), "add": ("always", "add"),
+                 "update": ("always", "add")},
+    },
+    "go": {
+        "allowed": "`go build` and `go mod download` (go.sum pins what they fetch)",
+        "subs": {"get": ("always", "add"), "install": ("has", "@", "system")},
+    },
+    "deno": {
+        "allowed": "`deno install --frozen`",
+        "subs": {"add": ("always", "add"), "install": ("install", ("--frozen",)),
+                 "i": ("install", ("--frozen",))},
+    },
+}
+_PKG_ALIASES = {"yarnpkg": "yarn", "mamba": "conda", "micromamba": "conda",
+                "bundler": "bundle"}
+_PIP_WORD_RE = re.compile(r"^pip(?:\d+(?:\.\d+)*)?$")
+_PY_PKG_MODULES = frozenset({"pip", "uv", "pipx", "poetry"})
+_COREPACK_TOOLS = frozenset({"npm", "npx", "pnpm", "pnpx", "yarn", "yarnpkg"})
+
+
+def _pkg_tool(head):
+    """The table key for a command word: `pip3.12` is pip, `yarnpkg` is yarn."""
+    if head in _PKG_TOOLS:
+        return head
+    return "pip" if _PIP_WORD_RE.match(head) else _PKG_ALIASES.get(head)
+
+
+def _has_flag(words, flags):
+    """True when a literal word is one of `flags`, bare or as `flag=value`."""
+    return any(not dyn and (t in flags or t.partition("=")[0] in flags) for t, dyn in words)
+
+
+def _operand_index(words, start, value_flags=()):
+    """Index of the first word from `start` that is not an option or an option's
+    value, or None."""
+    j = start
+    while j < len(words):
+        t = words[j][0]
+        if not t.startswith("-"):
+            return j
+        j += 2 if t in value_flags else 1
+    return None
+
+
+def _own_help(words):
+    """True when `--help` or `-h` is among the options before the first word that is not
+    an option: the tool prints its help and runs nothing. After that word the flag
+    belongs to whatever the command runs."""
+    for t, _ in words:
+        if not t.startswith("-"):
+            return False
+        if t in _HELP_FLAGS:
+            return True
+    return False
+
+
+def _project_has_tool(name, here):
+    """True when `name` is a local file, or a tool a node_modules at or above `here`
+    already holds, or a command the project's own package.json declares. False when it
+    is none of those, so running it would fetch it. None when `here` is unknown."""
+    if name.startswith((".", "/", "~")):
+        return True                           # a path: a local file, nothing is fetched
+    if not name or "@" in name.lstrip("@"):
+        return False                          # nothing named, or name@version: asks the registry
+    scope, slash, sub = name.partition("/")
+    if slash and not (scope.startswith("@") and "/" not in sub):
+        return False                          # owner/repo, a URL, a git spec: npm fetches it
+    if not here:
+        return None
+    d = here
+    while True:
+        mods = os.path.join(d, "node_modules")
+        if (os.path.exists(os.path.join(mods, ".bin", name))
+                or os.path.isfile(os.path.join(mods, name, "package.json"))):
+            return True
+        try:
+            with open(os.path.join(d, "package.json"), encoding="utf-8") as fh:
+                own = json.load(fh)
+            bins = own.get("bin") if isinstance(own, dict) else None
+            if isinstance(own, dict) and (name == own.get("name") or (
+                    isinstance(bins, dict) and name in bins)):
+                return True
+        except (OSError, ValueError):
+            pass
+        up = os.path.dirname(d)
+        if up == d:
+            return False
+        d = up
+
+
+def _exec_why(after, here):
+    """(why, tool) for a fetch-and-run command (`npx`, `npm exec`, `bunx`) that is
+    blocked, or None when everything it names is already installed in the project."""
+    named, j, picked = [], 0, False
+    while j < len(after):
+        t, dyn = after[j]
+        if not t.startswith("-"):
+            break
+        if t in ("--no", "--no-install"):
+            return None                       # never downloads
+        flag, eq, val = t.partition("=")
+        if flag in ("-p", "--package"):       # the package to fetch: `-p x`, `--package=x`
+            picked = True
+            named.extend([(val, dyn)] if eq else after[j + 1:j + 2])
+            j += 1 if eq else 2
+        else:
+            j += 2 if (flag in _EXEC_VALUE_FLAGS and not eq) else 1
+    if not picked:
+        named.extend(after[j:j + 1])          # the word it runs; none for `npx --version`
+    for text, dyn in named:
+        if dyn:
+            return ("dynamic", "")
+        got = _project_has_tool(text, here)
+        if got is None:
+            return ("nodir", text)
+        if not got:
+            return ("notlocal", text)
+    return None
+
+
+def _install_verdict(head, rest, here):
+    """(what, why, allowed) when the simple command `head rest…` installs or fetches a
+    package in a form no lockfile pins, else None. `rest` is its (text, dynamic) words."""
+    if _PYTHON_WORD_RE.match(head):           # python -m pip install …
+        m = 0
+        while m < len(rest) and rest[m][0].startswith("-"):
+            a, step = rest[m][0], 1
+            for n, ch in enumerate(a[1:], 2):  # short options in one word: -Im, -mpip, -Wx
+                if ch == "m":                 # the module to run: the rest of the word, or the next
+                    mod = a[n:] or next((w[0] for w in rest[m + 1:]), None)
+                    tail = rest[m + (1 if a[n:] else 2):]
+                    return _install_verdict(mod, tail, here) if mod in _PY_PKG_MODULES else None
+                if ch in ("W", "X"):          # takes a value: the rest of the word, or the next
+                    step = 1 if a[n:] else 2
+                    break
+            m += step
+        return None
+    if head == "corepack":                    # corepack pnpm add …
+        first = next((w[0] for w in rest), None)
+        return _install_verdict(first, rest[1:], here) if first in _COREPACK_TOOLS else None
+    tool = _pkg_tool(head)
+    if tool is None:
+        return None
+    spec = _PKG_TOOLS[tool]
+    if spec.get("exec"):
+        hit = _exec_why(rest, here)
+        return ((tool + " " + hit[1]).strip(), hit[0], spec["allowed"]) if hit else None
+    if spec.get("always"):
+        return None if _own_help(rest) else (tool, spec["always"], spec["allowed"])
+    rules, at, shown, value_flags = spec["subs"], 0, tool, spec.get("value_flags", ())
+    while True:
+        j = _operand_index(rest, at, value_flags)
+        if _has_flag(rest[at:j] if j is not None else rest[at:], _HELP_FLAGS):
+            return None                       # the tool's own help: it runs nothing
+        if j is not None and rest[j][1]:
+            return (shown + " …", "dynamic", spec["allowed"])
+        key = rest[j][0] if j is not None else ""
+        rule = rules.get(key)
+        if rule is None:
+            return None
+        if key:
+            shown += " " + key
+        at = j + 1 if j is not None else len(rest)
+        if not isinstance(rule, dict):
+            break
+        rules, value_flags = rule, ()
+    after = rest[at:]
+    if _own_help(after):
+        return None                           # `npm install --help`: the subcommand's own help
+    kind = rule[0]
+    if kind == "exec":
+        hit = _exec_why(after, here)
+        why = hit[0] if hit else None
+        shown = (shown + " " + hit[1]).strip() if hit else shown
+    elif kind == "always":
+        why = rule[1]
+    elif kind == "install":
+        named = _operand_index(after, 0) is not None
+        why = None if _has_flag(rest, rule[1]) else ("add" if named else "resolve")
+    elif kind == "operand":
+        why = rule[1] if _operand_index(after, 0) is not None else None
+    elif kind == "has":
+        why = rule[2] if any(rule[1] in t and not t.startswith("-") for t, _ in after) else None
+    else:                                     # "flag": only the options before the first word
+        first = _operand_index(after, 0)
+        why = rule[2] if _has_flag(after[:first] if first is not None else after, rule[1]) else None
+    return (shown, why, spec["allowed"]) if why else None
+
+
+def _install_block(cmd, cwd):
+    """The block text for the first command on the line that installs or fetches a
+    package in a form no lockfile pins, or "" when none does."""
+    here = cwd if isinstance(cwd, str) and os.path.isabs(cwd) else None
+    for words in _shell_commands(cmd):
+        texts = [w[0] for w in words]
+        k = _run_word_index(texts)
+        if k is None:
+            continue
+        head = os.path.basename(texts[k])     # `/opt/bin/npm` and `$DIR/npm` are npm
+        if head in ("cd", "pushd"):
+            arg = next((w for w in words[k + 1:] if not w[0].startswith("-")), None)
+            here = None if arg is None or arg[1] else _expand_path(arg[0], here)
+        # `command -v npm` looks a tool up and runs nothing.
+        looked_up = "command" in texts[:k] and any(t in ("-v", "-V") for t in texts[:k])
+        verdict = None if looked_up else _install_verdict(head, words[k + 1:], here)
+        if verdict:
+            what, why, allowed = verdict
+            return INSTALL_HELP.format(what=what[:60], why=_INSTALL_WHY[why], allowed=allowed)
+    return ""
+
+
 # ── reading git, cheaply and never raising ────────────────────────────────────
 def _git_in(dirpath, *args, timeout=3):
     """stdout of a READ-ONLY git command run in `dirpath`, or None on any failure."""
@@ -4413,6 +4800,14 @@ def _dispatch(data) -> None:
                 "Piping curl/wget into a shell is a supply-chain risk. "
                 "Download first, inspect, then run."
             )
+
+        # Install guard: a session installs only what a lockfile already pins (see
+        # INSTALL_HELP). Reads the RAW command through the shell lexer, in the folder the
+        # call says its shell starts in.
+        if INSTALL_GUARD_ON:
+            _install = _install_block(cmd, cmd_dir or data.get("cwd"))
+            if _install:
+                block(_install)
 
         # Block staging reference dirs or real .env files.
         # `planning/` is this kit's default name for a gitignored reference-material

@@ -231,6 +231,22 @@ drop its own refusal, since nothing under `scripts/` is self-protected. It makes
 attempt visible and dearer, nothing more. The boundaries that hold are the role account's
 mode-600 files, reached only through `sudo -u`, and the sandbox's deny-read of that home.
 
+**A ninth, unmeasured: the install guard.** It blocks a shell command, whichever tool
+carries it, that installs or fetches a package in a form no lockfile pins: adding, updating or re-resolving (`npm
+install`, `npm update`, `pip install`, `brew install`) and fetch-and-run (`npx` of a tool
+the project does not have, `uvx`, `pnpm dlx`). The lockfile-faithful installs stay
+allowed (`npm ci` and each tool's frozen form). An install runs other people's code as
+the owner's account, and under `bypassPermissions` nothing asked first. The guard reads
+command text through the shell lexer, so it is advisory by construction. These get past
+it: a tool named by a variable (`$PM install x`), an install inside a script or a
+`package.json` script, a value flag the table does not know placed before the subcommand,
+a tool or a subcommand the table does not list (`pip download`, `go run pkg@version`,
+`deno run <url>`, a system package manager such as `apt-get`), and a lockfile entry
+written by hand and then installed with `npm ci`. It makes the
+ordinary path visible and the owner's, nothing more. What holds is review of the lockfile
+diff in the pull request, CI's own clean install, `ignore-scripts`, and a sandbox whose
+network allowlist a registry is not on.
+
 **Threat model, stated plainly.** These guards still work against the case they were
 written for: a cooperating agent that mistypes, or reaches for a dangerous command
 without thinking, is caught every time — nobody writes `rm${IFS}-rf` by accident. The
