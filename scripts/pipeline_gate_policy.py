@@ -25,9 +25,12 @@ THE ANSWERS.
                out. Change that policy in Settings, Actions, Policies: this script never edits one
   UNKNOWN      something could not be read. Never read as any other answer
 
+GitHub's list of policies gives a summary of each, with no conditions and no rules. So each one the
+list does not call inactive is read whole by its id, and the whole one is judged.
+
 Exit: 0 allowed, not needed, or done · 1 not allowed or blocked, or not done after the write ·
-2 usage · 3 refused (an agent's environment, or root) · 4 something could not be checked; nothing
-changed · 10 you did not type yes; nothing changed.
+2 usage · 3 refused (an agent's environment, or root) · 4 something could not be checked: nothing
+changed, or the policy was sent and `check` says whether it is there · 10 you did not type yes; nothing changed.
 """
 import argparse
 import fnmatch
@@ -119,8 +122,43 @@ def allowed_events(policy):
     return None
 
 
+def get_json(io, path):
+    """What GitHub answers for `path`, or None when it could not be read."""
+    ok, out, _err = io.gh(["api", path])
+    try:
+        return json.loads(out) if ok else None
+    except ValueError:
+        return None
+
+
+def whole_policies(io, repo, listed):
+    """Each policy on the list read whole by its id, or None when one that matters could not be."""
+    found = []
+    for entry in listed:
+        if not isinstance(entry, dict):
+            return None
+        state = entry.get("enforcement")
+        if isinstance(state, str) and state != "active":
+            continue
+        pid = entry.get("id")
+        if type(pid) is not int or pid <= 0:  # it goes into a URL path; a bool is an int too
+            return None
+        doc = get_json(io, "repos/%s/actions/policies/%d" % (repo, pid))
+        if not (isinstance(doc, dict) and type(doc.get("id")) is int and doc["id"] == pid
+                and isinstance(doc.get("enforcement"), str) and isinstance(doc.get("rules"), list)):
+            return None
+        # GitHub's API description (github/rest-api-description, the policy by id) makes `conditions`
+        # optional and nullable, an omitted one staying omitted: absent or null is every workflow.
+        cond = doc.get("conditions")
+        if cond is not None and not (isinstance(cond, dict)
+                                     and isinstance(cond.get("workflow_path", {}), dict)):
+            return None
+        found.append(doc)
+    return found
+
+
 def judge(visibility, policies):
-    """(answer, words) for a repository's visibility and its policies as GitHub lists them."""
+    """(answer, words) for a repository's visibility and its policies, each one whole."""
     if visibility in ("PRIVATE", "INTERNAL"):
         return NOT_NEEDED, ("the repository is %s: GitHub's default block on pull_request_target "
                             "covers public repositories only" % visibility.lower())
@@ -157,15 +195,15 @@ def read(io, repo):
     visibility = meta.get("visibility")
     if visibility in ("PRIVATE", "INTERNAL"):
         return (name,) + judge(visibility, [])
-    ok, out, _err = io.gh(["api", "repos/%s/actions/policies?per_page=%d" % (name, PER_PAGE)])
-    try:
-        doc = json.loads(out) if ok else None
-    except ValueError:
-        doc = None
+    doc = get_json(io, "repos/%s/actions/policies?per_page=%d" % (name, PER_PAGE))
     policies = doc.get("policies") if isinstance(doc, dict) else None
     total = doc.get("total_count") if isinstance(doc, dict) else None
     if not isinstance(policies, list) or not isinstance(total, int) or total > len(policies):
         return name, UNKNOWN, ("the repository's Actions policies could not be read whole, so whether "
+                               "the gate may run is not known")
+    policies = whole_policies(io, name, policies)
+    if policies is None:
+        return name, UNKNOWN, ("one of the repository's Actions policies could not be read, so whether "
                                "the gate may run is not known")
     return (name,) + judge(visibility, policies)
 
@@ -220,6 +258,10 @@ def cmd_run(io, repo):
         return EXIT_NOT
     _repo, answer, words = read(io, repo)
     say_answer(io, repo, answer, words)
+    if answer == UNKNOWN:
+        io.say("SENT, NOT CHECKED: GitHub accepted the policy, but it could not be read back. Do not "
+               "run `run` again yet. Run: python3 scripts/pipeline_gate_policy.py check")
+        return EXIT_UNCHECKED
     if answer != ALLOWED:
         io.say("NOT DONE: the policy was sent, but reading it back did not show the allow. "
                "Paste this terminal to Claude.")
@@ -231,7 +273,14 @@ def cmd_run(io, repo):
 # ======================================================================================
 # SELFTEST: nothing below this line runs outside --selftest.
 # ======================================================================================
+# What GitHub's list gives for each policy: a summary, with no conditions and no rules.
+SUMMARY = ("id", "name", "target", "source_type", "source", "enforcement", "node_id", "_links",
+           "created_at", "updated_at")
+
+
 class _FakeIO(IO):
+    stray = []  # calls the stand-in was not told about; the selftest fails on any
+
     def __init__(self, world, env=None, uid=501, answer="yes"):
         self.world, self._env, self._uid, self.answer = world, env or {}, uid, answer
         self.calls, self.lines, self.asked = [], [], []
@@ -260,20 +309,32 @@ class _FakeIO(IO):
             if w.get("post_fails"):
                 return False, "", "HTTP 422: Validation Failed\n"
             if not w.get("post_ignored"):
-                w["policies"].append(json.loads(stdin))
+                w["policies"].append(dict(json.loads(stdin), id=39694, source_type="Repository"))
+                w.update(w.get("after_post", {}))
             return True, "{}", ""
-        if args and args[0] == "api":
+        ps = w.get("policies", [])
+        base = "repos/acme/kit/actions/policies"
+        if args == ["api", base + "?per_page=100"]:
             if w.get("policies_fail"):
                 return False, "", "HTTP 500"
             if "raw" in w:
                 return True, w["raw"], ""
-            ps = w.get("policies", [])
-            return True, json.dumps({"total_count": w.get("total", len(ps)), "policies": ps}), ""
+            listed = w.get("listed", [{k: v for k, v in p.items() if k in SUMMARY} for p in ps])
+            return True, json.dumps({"total_count": w.get("total", len(listed)), "policies": listed}), ""
+        whole = {"%s/%s" % (base, p.get("id")): p for p in ps}
+        whole.update({"%s/%s" % (base, k): v for k, v in w.get("by_id", {}).items()})
+        if len(args) == 2 and args[0] == "api" and args[1] in whole:
+            doc = whole[args[1]]
+            if doc is None:
+                return False, "", "HTTP 404: Not Found"
+            return True, doc if isinstance(doc, str) else json.dumps(doc), ""
+        self.stray.append(args)
         return False, "", "unexpected call %r" % args
 
 
 def selftest():
     failures, total = [], [0]
+    del _FakeIO.stray[:]
 
     def check(name, got, want):
         total[0] += 1
@@ -282,14 +343,19 @@ def selftest():
 
     PUBLIC = {"nameWithOwner": "acme/kit", "visibility": "PUBLIC"}
 
-    def policy(include=(GATE,), events=EVENTS, enforcement="active", exclude=(), name="p"):
-        doc = {"id": 7, "name": name, "enforcement": enforcement, "source_type": "Repository",
+    def policy(include=(GATE,), events=EVENTS, enforcement="active", exclude=(), name="p", pid=7):
+        doc = {"id": pid, "name": name, "enforcement": enforcement, "source_type": "Repository",
                "conditions": {"workflow_path": {"include": list(include), "exclude": list(exclude)}},
                "rules": []}
         if events is not None:
             doc["rules"].append({"type": "restrict_action_events",
                                  "parameters": {"allowed_events": list(events)}})
         return doc
+
+    MADE = dict(POLICY, id=39694, source_type="Repository", source="acme/kit")
+
+    def byid(io):
+        return [c[0][1] for c in io.calls if c[0][0] == "api" and "/policies/" in c[0][1]]
 
     def checked(world):
         io = _FakeIO(world)
@@ -304,7 +370,7 @@ def selftest():
              (EXIT_OK, NOT_NEEDED)),
             ("an internal repository needs none", {"meta": dict(PUBLIC, visibility="INTERNAL")},
              (EXIT_OK, NOT_NEEDED)),
-            ("the allow this script makes", {"meta": PUBLIC, "policies": [POLICY]}, (EXIT_OK, ALLOWED)),
+            ("the allow this script makes", {"meta": PUBLIC, "policies": [MADE]}, (EXIT_OK, ALLOWED)),
             ("an allow in evaluate mode allows nothing yet",
              {"meta": PUBLIC, "policies": [policy(enforcement="evaluate")]}, (EXIT_NOT, NOT_ALLOWED)),
             ("an allow for another workflow file",
@@ -321,7 +387,7 @@ def selftest():
             ("a policy with no event rule restricts no event",
              {"meta": PUBLIC, "policies": [policy(events=None)]}, (EXIT_NOT, NOT_ALLOWED)),
             ("a policy over every workflow that allows push alone blocks the gate",
-             {"meta": PUBLIC, "policies": [POLICY, policy(include=(), events=("push",), name="push only")]},
+             {"meta": PUBLIC, "policies": [MADE, policy(include=(), events=("push",), name="push only")]},
              (EXIT_NOT, BLOCKED)),
             ("a policy that leaves out pull_request blocks the gate's own-copy run",
              {"meta": PUBLIC, "policies": [policy(events=("pull_request_target",))]},
@@ -332,11 +398,54 @@ def selftest():
             ("the policies cannot be read", {"meta": PUBLIC, "policies_fail": True},
              (EXIT_UNCHECKED, UNKNOWN)),
             ("more policies than one read holds",
-             {"meta": PUBLIC, "policies": [POLICY], "total": 101}, (EXIT_UNCHECKED, UNKNOWN)),
+             {"meta": PUBLIC, "policies": [MADE], "total": 101}, (EXIT_UNCHECKED, UNKNOWN)),
             ("an answer that is not JSON", {"meta": PUBLIC, "raw": "<html>"}, (EXIT_UNCHECKED, UNKNOWN)),
             ("an answer with no policy list", {"meta": PUBLIC, "raw": json.dumps({"total_count": 0})},
              (EXIT_UNCHECKED, UNKNOWN))):
         check("check: %s" % label, checked(world), want)
+    # 1b. Each policy is read whole by its id. What cannot be read whole is UNKNOWN.
+    no = (EXIT_UNCHECKED, UNKNOWN)
+    listed = {k: v for k, v in MADE.items() if k in SUMMARY}
+    for label, detail in (
+            ("cannot be read", None),
+            ("is not JSON", "<html>"),
+            ("is not an object", []),
+            ("is another policy's", dict(MADE, id=8)),
+            ("has no id", {k: v for k, v in MADE.items() if k != "id"}),
+            ("has no enforcement", {k: v for k, v in MADE.items() if k != "enforcement"}),
+            ("has no rules", {k: v for k, v in MADE.items() if k != "rules"}),
+            ("has rules that are no list", dict(MADE, rules={}))):
+        check("check: a policy whose details: %s" % label,
+              checked({"meta": PUBLIC, "policies": [MADE], "by_id": {39694: detail}}), no)
+    for label, pid in (("no id", None), ("a bool", True), ("zero", 0), ("negative", -1),
+                       ("a string", "39694"), ("a float", 39694.0), ("a path", "1/../../x")):
+        world = {"meta": PUBLIC, "listed": [dict(listed, id=pid)]}
+        io = _FakeIO(world)
+        check("check: an id that is %s is UNKNOWN and never reaches a URL" % label,
+              (cmd_check(io, None), byid(io)), (EXIT_UNCHECKED, []))
+    check("check: a list entry that is not an object",
+          checked({"meta": PUBLIC, "listed": [None]}), no)
+    bare = {k: v for k, v in listed.items() if k != "enforcement"}
+    check("check: an entry with no enforcement is read, not skipped",
+          checked({"meta": PUBLIC, "listed": [bare], "by_id": {39694: None}}), no)
+    io = _FakeIO({"meta": PUBLIC, "listed": [dict(listed, enforcement="disabled")]})
+    check("check: an entry the list says is not active is not read",
+          (cmd_check(io, None), byid(io)), (EXIT_NOT, []))
+    check("check: one unreadable policy beside a readable allow is UNKNOWN",
+          checked({"meta": PUBLIC, "policies": [MADE, policy()], "by_id": {7: None}}), no)
+    for label, detail, want in (
+            ("absent", {k: v for k, v in MADE.items() if k != "conditions"}, (EXIT_OK, ALLOWED)),
+            ("null", dict(MADE, conditions=None), (EXIT_OK, ALLOWED)),
+            ("a list", dict(MADE, conditions=[]), no),
+            ("over a workflow_path that is a string", dict(MADE, conditions={"workflow_path": GATE}), no)):
+        check("check: a whole policy whose conditions are %s" % label,
+              checked({"meta": PUBLIC, "policies": [MADE], "by_id": {39694: detail}}), want)
+    org = dict(policy(events=("push",), name="org"), source_type="Organization", source="acme")
+    check("check: an inherited organisation policy is read the same way",
+          checked({"meta": PUBLIC, "policies": [MADE, org]}), (EXIT_NOT, BLOCKED))
+    check("check: an inherited policy that cannot be read is UNKNOWN",
+          checked({"meta": PUBLIC, "policies": [MADE, org], "by_id": {7: None}}), no)
+
     io = _FakeIO({"meta": PUBLIC, "policies": [policy(include=(), events=("push",), name="push only")]})
     cmd_check(io, None)
     check("check: a blocking policy is named, and the fix is said to be the owner's, in settings",
@@ -355,7 +464,9 @@ def selftest():
 
     # 3. run: nothing to do, or nothing it may do, writes nothing and asks nothing.
     for label, world, want in (
-            ("already allowed", {"meta": PUBLIC, "policies": [POLICY]}, EXIT_OK),
+            ("already allowed", {"meta": PUBLIC, "policies": [MADE]}, EXIT_OK),
+            ("a policy it cannot read", {"meta": PUBLIC, "policies": [MADE], "by_id": {39694: None}},
+             EXIT_UNCHECKED),
             ("not needed", {"meta": dict(PUBLIC, visibility="PRIVATE")}, EXIT_OK),
             ("blocked by another policy",
              {"meta": PUBLIC, "policies": [policy(include=(), events=("push",))]}, EXIT_NOT),
@@ -386,6 +497,18 @@ def selftest():
     io = _FakeIO({"meta": PUBLIC, "policies": [], "post_ignored": True})
     check("run: a POST that does not read back as the allow is NOT DONE",
           (cmd_run(io, None), io.lines[-1].startswith("NOT DONE")), (EXIT_NOT, True))
+    world = {"meta": PUBLIC, "policies": []}
+    first, again = _FakeIO(world), _FakeIO(world)
+    check("run: a second run sees the first one's policy and makes no other",
+          (cmd_run(first, None), cmd_run(again, None), [c for c in again.calls if "-X" in c[0]],
+           len(world["policies"])), (EXIT_OK, EXIT_OK, [], 1))
+    for label, after in (("its details", {"by_id": {39694: None}}), ("the list", {"policies_fail": True})):
+        io = _FakeIO({"meta": PUBLIC, "policies": [], "after_post": after})
+        rc = cmd_run(io, None)
+        last = io.lines[-1]
+        check("run: a read-back that cannot read %s says sent, not checked, run check" % label,
+              (rc, last.startswith("SENT, NOT CHECKED"), "NOT DONE" in last,
+               "pipeline_gate_policy.py check" in last), (EXIT_UNCHECKED, True, False, True))
 
     # 5. What it can write, and what the policy says.
     check("the policy names the gate's one file, and only the two events it runs on",
@@ -399,6 +522,8 @@ def selftest():
     check("the one write is a POST to actions/policies: no PUT, PATCH or DELETE anywhere",
           (src.count('"-X"'), '"POST"' in src, any(m in src for m in ('"PUT"', '"PATCH"', '"DELETE"'))),
           (1, True, False))
+
+    check("the stand-in was asked nothing it was not told about", _FakeIO.stray, [])
 
     if failures:
         print("\n".join(failures))
