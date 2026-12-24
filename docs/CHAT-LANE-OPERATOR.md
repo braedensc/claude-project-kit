@@ -86,7 +86,7 @@ lists the problems first, prints the card without its commands, and exits 2.
 |---|---|
 | `compose` | Prints all seven pieces and the order to apply them. Reads no live file, needs no access to the role account, changes nothing. Exit 0, or 2 on a conf error. |
 | `compose --piece N` | Prints one piece alone. `--piece 4` prints only the port-block script, so you can save it to a file. |
-| `verify` | Reads the dispatcher's config, its env file, the role account's user settings, any trust file (Step 4: a yes or no for a private key, never its bytes), the front door's config, the newest chat session's start-up tool list and the last few chat turns' logs **as the role account**, and asks pf **as root** which rules it holds. One outcome per check. Prints names, tool lists, allowlist paths, model names and costs, never a secret or a message. Changes nothing. Refuses to run under a model. |
+| `verify` | Reads the dispatcher's config, its env file, the role account's user settings, any trust file (Step 4: a yes or no for a private key, never its bytes), the front door's config, the start-up tool lists of the newest chat session and the newest coding session, and the last few chat turns' logs **as the role account**, and asks pf **as root** which rules it holds. One outcome per check. Prints names, tool lists, allowlist paths, model names and costs, never a secret or a message. Changes nothing. Refuses to run under a model. |
 | `merge` | Pieces 1, 2 and 5, and the dispatcher's model pair when `chat-lane.conf` sets `CHAT_MODEL`. Prints what it would change in the dispatcher's config and the role account's user settings, and changes nothing. `merge --apply` writes it, as the role account. |
 | `env-names` | Piece 3. Once the fence and the port block measure as applied, asks for the chat app's two secrets at hidden prompts and writes the four names into the dispatcher's env file. `env-names --remove` takes them out. |
 | `front-door` | Piece 7. Prints the front door's allowlist line and what it would add. `front-door --apply` writes it; `--remove` takes the path off. |
@@ -186,6 +186,71 @@ Good: `chat-tools` says the newest session holds neither the session-feedback to
 timer, and `verify` exits 0.
 Not that: `chat-tools` still names `linear_agent_give_feedback`. The session started before
 the merge. Ask again in a new thread.
+
+### Already on before the tracker renamed its tools? (KIT-988)
+
+The tracker renamed its tools. It now has `MergePullRequest`, `EnablePullRequestAutoMerge`
+and `SubmitPullRequestReview`, which can approve. Four more change a pull request or its
+review. A deny rule holds a tool's exact name, so piece 5's six older rules match none of
+them. Piece 5 now has eight more rules: one for each of the seven, and one for `Monitor`,
+which runs a shell command.
+
+**Do this before anyone starts coding work on the dispatcher again.** Until it is done, a
+coding session may be able to merge or approve through the tracker.
+
+1. Pull this checkout, on `main`:
+
+   ```sh
+   git pull --ff-only
+   ```
+
+2. Look first. Expect `user-settings` to name the eight missing rules. Expect
+   `coding-tools` to name each such tool the newest ticket session held, or to say
+   `UNKNOWN`. The exit code is 10, or 4 when a row says `UNKNOWN`:
+
+   ```sh
+   python3 scripts/pipeline_chat_lane_setup.py verify
+   ```
+
+3. See what `merge` would write:
+
+   ```sh
+   python3 scripts/pipeline_chat_lane_setup.py merge
+   ```
+
+4. Write it. It adds only those eight rules, keeps a copy of the file first, and reads the
+   rules back. Good: `user-settings` says `ALREADY-DONE`:
+
+   ```sh
+   python3 scripts/pipeline_chat_lane_setup.py merge --apply
+   ```
+
+5. Restart the dispatcher, only when it is idle. `merge --apply` prints this card too. A
+   session keeps the tools it started with until it ends:
+
+   ```sh
+   python3 scripts/pipeline_chat_lane_setup.py card CK-C5
+   ```
+
+6. Start **one** small coding ticket. The chat lane is off, so no chat session can show the
+   change. Once that ticket's session has started, run `verify` again:
+
+   ```sh
+   python3 scripts/pipeline_chat_lane_setup.py verify
+   ```
+
+Good: `coding-tools` says the newest ticket session held no tool that merges, approves,
+reviews or changes a pull request, and no `Monitor`.
+
+Not that, by what `coding-tools` says:
+
+- **The rules `did not take`.** The dispatcher's Claude Code reads them another way. Start no
+  more coding tickets until the kit spells them another way.
+- **It names a tool and `PR_WRITE_TOOLS`.** The tracker has a new tool. Read its description,
+  then add its name to the list the row says.
+- **`UNKNOWN`.** No ticket session of the last seven days listed the tracker's tools. Step 6
+  gives it one. A session can write its list before the tracker has connected. Then start
+  one more ticket.
 
 ### Already on? Add `groups:read` before the dispatcher goes past 0.2.73 (KIT-287)
 
@@ -395,9 +460,8 @@ hard-coded empty (`RunnerConfigBuilder.js:78`).
 **The tracker server stays whole, too.** `mcp__linear` is in the list above, and the
 dispatcher would append it anyway. So a chat session holds every tool the tracker's hosted
 server lists for the dispatcher's token: reading and writing tickets, comments, projects and
-documents. The grant cannot hold part of a server. The six diff tools that write are taken
-away by piece 5 instead (Step 4). The diff tools that only read stay: `get_diff`,
-`list_diffs` and `get_diff_threads`.
+documents. The grant cannot hold part of a server. The tools that merge, review or change a
+pull request are taken away by piece 5 instead (Step 4). The ones that only read stay.
 
 One more path adds tools. Any `mcp__` name in the first **active** repository entry's
 `allowedTools` joins the chat grant (`RunnerConfigBuilder.js:63-66`;
@@ -439,9 +503,10 @@ tracker. A deny rule is the only way to take these tools from a chat session, be
 grant cannot hold part of a server (Step 3). On the Claude Code build the dispatcher runs,
 a rule naming one tool takes it out of the session's tool list and leaves the server's
 other tools. That was measured with a stand-in server, with no permission callback and with
-one that allows everything.
+one that allows everything. The tracker has renamed these tools since: the last eight rules
+below hold the current names.
 
-**The last five close the tech lead's own reach (KIT-344, KIT-354).**
+**The next five close the tech lead's own reach (KIT-344, KIT-354).**
 
 - `Edit(//<dispatcher home>/slack-memory/**)`. The dispatcher gives every chat session that
   folder as its memory, shared by every Slack thread. A chat session was measured writing
@@ -457,10 +522,36 @@ one that allows everything.
 `verify`'s `chat-tools` row checks the newest chat session holds none of the four tools. The
 memory rule is checked as a rule only: no tool list shows a folder.
 
+**The last eight are for the tracker's current names, and for `Monitor` (KIT-988).**
+
+| Rule | What it takes away |
+|---|---|
+| `mcp__*__MergePullRequest` | merging a pull request |
+| `mcp__*__EnablePullRequestAutoMerge` | turning auto-merge on, which may merge at once |
+| `mcp__*__SubmitPullRequestReview` | a review decision, an approval among them |
+| `mcp__*__UpdatePullRequest` | changing one: its labels, reviewers, text or state |
+| `mcp__*__EditPullRequestComment`, `mcp__*__DeletePullRequestComment` | rewriting or removing what a reviewer wrote |
+| `mcp__*__UpdatePullRequestReviewFinding` | setting a review finding aside |
+| `Monitor` | a shell command of its own. On the dispatcher's Claude Code, a hook that matches Bash does not see it |
+
+The `*` stands for the server's name, which differs from one kind of session to another. The
+rest of the name must match exactly, case included.
+
+**No rule takes `PostComment` or `ResolveComment`.** Tickets need them. So a session can
+still comment on a pull request through the tracker.
+
+**`verify`'s `coding-tools` row sees the next rename.** It reads the newest ticket session's
+own tool list. It names each tool that may merge, approve, review or change a pull request
+and is not denied. It judges by the words in a name: merge, approve, land, squash, review,
+pull request and diff. A name with none of them is not seen.
+
+**Two things are not measured** until `coding-tools` has read a list: which names the role
+account's connection offers, and whether a coding session holds `Monitor`.
+
 **What they do not stop.** They block the `Read` tool. They do **not** stop the upload tool
 in `mcp__cyrus-tools`, which opens the file inside the dispatcher's own process
 (`cyrus-tools/index.js:107`). And they apply to **every** session the role account runs,
-coding and review too. The six tool rules close the tracker's path to a merge or an
+coding and review too. The tracker rules close its own path to a merge or an
 approval. A session holding a GitHub token with write access has a second path, through
 GitHub itself. The session's own grant and the repository's branch protection guard that
 one.
@@ -832,10 +923,11 @@ python3 scripts/pipeline_chat_lane_setup.py verify
 | `notifier-token-absent` | the notifier's token name is **not** in the dispatcher's env file |
 | `hosted-keys-absent` | neither `CYRUS_API_KEY` nor `CYRUS_TEAM_ID` is in the dispatcher's env file, checked by name |
 | `port-block` | the anchor refuses the port for `inet` and `inet6` off loopback, pf says `Status: Enabled`, the LaunchDaemon and rules file are installed, and `CYRUS_SERVER_PORT` matches `DISPATCHER_PORT` |
-| `user-settings` | the role account's settings file exists and carries every composed deny rule, the role account's env file, its backups folder and the six diff tools included |
+| `user-settings` | the role account's settings file exists and carries every composed deny rule, the role account's env file, its backups folder, the tracker's merge and review tools and `Monitor` included |
 | `trust-files` | every `SANDBOX_TRUST_FILES` entry is in the user settings' `sandbox.filesystem.allowRead`. A missing one says what to run. **Fails** when any `allowRead` entry is a glob, a folder, ends with `/`, is not a path, is longer than 4096 characters or re-opens a file piece 5 denies (in any spelling the disk treats as the same name, with or without `/private`, or through a linked folder), or when a trust file is a symbolic link, a hard link, not a regular file, larger than 1 MiB, holds the text `PRIVATE KEY`, holds no PEM certificate, or holds a line shaped like a secret or a setting (a config that also holds a certificate). Lines say how many text lines a trust file holds beside its certificates, and when the role account could change it after the check. A trust file it cannot read says `UNKNOWN`. With the list empty it says `No trust files are allowed` |
-| `chat-tools` | the newest chat session's start-up tool list, read from its own log by tool name only, holds tracker tools and none of the six diff tools that write. It holds neither the session-feedback tool nor a timer (`ScheduleWakeup`, `CronCreate`, `RemoteTrigger`). A tracker tool the list does not name, whose name says it merges, approves or acts on a diff, is named too. With no chat session yet, or one given no tracker tools, it says `UNKNOWN`: ask the bot one question, then run it again |
+| `chat-tools` | the newest chat session's start-up tool list, read from its own log by tool name only, holds tracker tools and none that merges, reviews or changes a pull request. It holds neither the session-feedback tool nor a timer (`ScheduleWakeup`, `CronCreate`, `RemoteTrigger`). A tracker tool no rule names, whose name says it may merge, approve, review or change a pull request, is named too. With no chat session yet, or one given no tracker tools, it says `UNKNOWN`: ask the bot one question, then run it again |
 | `chat-model` | the model a chat turn starts on and its backup, from the dispatcher's config, differ. It then lists the last five chat turns, newest first: when, the model, what each cost and how it ended. **Fails** when the backup is the model itself, and when the chat runs since the last logged turn heard nothing from the model: either way, chat turns are failing before they start. Fails too when `chat-lane.conf` sets `CHAT_MODEL` and the pair the dispatcher takes, its older `defaultModel` keys included, is another: `merge --apply` has not written it. An env-file override and silent runs are named before that, since `merge` fixes neither. So is an equal pair, which fails every turn; with `CHAT_MODEL` set, `merge --apply` fixes that one. Says `UNKNOWN` when the dispatcher's env file sets a model override, whose value it does not read, or can't be read; and until a chat turn is seen running on the pair: none logged yet, or the newest one ran on another model, as a turn from before a change does. See *The dispatcher's chat model* |
+| `coding-tools` | the newest ticket session that held the tracker's tools held none that may merge, approve, review or change a pull request, and no `Monitor`. Read from its own log, by tool name only. It names each one it held. When no rule names a tool, it says to run `merge`, or, for a tool this kit has never seen, where to add it. When the rules are newer than that session, it says to start a new one. **Fails** when the rules were there first and the session held the tool all the same: they did not take. Says `UNKNOWN`, never a pass, when it cannot read a log, or when no list from the last seven days names the tracker's tools: start one coding ticket, then run it again. A session whose list names no tracker tool is passed over, and the row says how many were: a review or planning session, or one that ended before the tracker had connected |
 | `chat-rules` | the chat bot's old rules file (piece 8, gone since KIT-492) is not there. A file left behind is not applied: the row prints the command that takes it out, as the role account. A file it could not check is `UNKNOWN` (Step 14) |
 | `front-door` | the one allowlist line carries `/slack-webhook` and the tracker's `/linear-webhook`, and nothing that reaches the dispatcher's control routes: a wildcard, or a path under `/api/update/` or `/mcp/`, fails the row. Any other path on it is named, not failed. With `FRONT_DOOR_CONFIG` or `FRONT_DOOR_MATCHER` unset it says `NOT MEASURED` and names the key, and `verify` exits 4 |
 
@@ -847,7 +939,8 @@ changes its exit code. Card `CK-C7` is that check.
 
 On a fresh lane, `chat-tools` and `chat-model` say `UNKNOWN` here, because no chat session
 has started yet, so `verify` exits 4. Run it again after the live check in Step 13. Good
-then: exit 0.
+then: exit 0. `coding-tools` says `UNKNOWN` too, until a coding ticket has run in the last
+seven days.
 
 `verify` cannot see the network from outside. `port-block` says the rule is loaded; card
 `CK-C4` is the proof that it works. `front-door` says the line is right; card `CK-C2`'s
@@ -859,32 +952,33 @@ probes are the proof that the running door serves it.
 python3 scripts/pipeline_chat_lane_setup.py card CK-C3
 ```
 
-**Test calls, not the list.** A chat session is *shown* every built-in tool, `Monitor`,
-`Task` and `ScheduleWakeup` included. The chat runner passes `allowedTools` and no `tools`
+**Test calls, not the list.** A chat session is *shown* every built-in tool that no deny rule
+takes, `Task` included. The chat runner passes `allowedTools` and no `tools`
 restriction, and the grant is enforced when a tool is **called**. So a listing proves
 nothing. The dispatcher's chat prompt even names `log_failure_mode` when that tool is
 absent.
 
 The card has you make a harmless decoy file, `/tmp/chat-lane-decoy.pem`, then mention the
 bot once per call. This is what a deployment measured on 2026-09-24 (KIT-196), and what
-Good looks like:
+Good looks like. `Monitor` is the exception: piece 5 has denied it since:
 
 | Call | Result |
 |---|---|
 | Bash `echo` | **ran** |
-| `Monitor` with `echo` | **ran** |
-| `Write`, Bash `touch`, a chained `echo …; touch …`, `Monitor` with `touch` | refused |
+| `Monitor` with `echo` or `touch` | the bot has no such tool (KIT-988). Not measured yet. On that day, before the rule, `echo` ran |
+| `Write`, Bash `touch`, a chained `echo …; touch …` | refused |
 | Bash `wc -c` of the decoy, which a user-level `Read` deny covers | refused |
 | `ToolSearch` for `log_failure_mode` | nothing found: it exists only with `CYRUS_API_KEY`, which stays unset |
 | a tracker question | answered |
 
 **The open residual, KIT-196: this lane has a read-only shell.** Read-only commands are
-auto-approved by the SDK's default permission handling, through Bash and through
-`Monitor`, whatever the grant says. They can read any file the role account can read that
-no `Read` deny covers. The owner kept the lane on with this named.
+auto-approved by the SDK's default permission handling, through Bash, whatever the grant
+says. They can read any file the role account can read that no `Read` deny covers. The owner
+kept the lane on with this named.
 
 Not that: a `Write` or a `touch` that ran. The grant did not load: restart the dispatcher
-(card CK-C5) and test again.
+(card CK-C5) and test again. Not that either: a `Monitor` that ran. Its rule is not merged, or
+the session is older than the rule.
 Expected, and accepted: tools named `mcp__cyrus-tools__…` appear. The trim cannot remove
 that server.
 
@@ -1066,8 +1160,8 @@ deployment accepts the same list.
   included (`get_agent_session_contents`, 0.2.73). Its steering tool is denied (below).
 - **It can read any file the role account can read and upload it**, public if asked. A web
   page it fetches could talk it into sending a credential to a public link.
-- **It has a read-only shell.** Read-only commands run through Bash and `Monitor` without
-  the grant naming them (KIT-196, measured 2026-09-24). The owner kept the lane on.
+- **It has a read-only shell.** Read-only commands run through Bash without the grant
+  naming them (KIT-196, measured 2026-09-24). The owner kept the lane on.
 - **Every coding session can read the chat bot's token.**
 - **A process already running on this machine can call the dispatcher's tool server.** Its
   auth check passes everything while no key is set, and a call needs a live session's id
@@ -1075,10 +1169,13 @@ deployment accepts the same list.
 
 ### Closed once applied, open until then
 
-- **The tracker's merge and review tools** (KIT-212). **Closed once piece 5's six tool
-  rules are merged and the dispatcher restarts when idle (card `CK-C5`); open until then.**
-  A session started before the merge keeps them until it ends. `chat-tools` measures the
-  newest chat session only.
+- **The tracker's merge and review tools** (KIT-212, KIT-988). **Closed once piece 5's
+  tracker rules, old names and current ones, are merged and the dispatcher restarts when idle
+  (card `CK-C5`); open until then.** A session started before the merge keeps them until it
+  ends. A rename opens this again. `coding-tools` names a new tool from the next ticket
+  session's list, so run `verify` now and then while the dispatcher takes coding work.
+- **A shell command no Bash hook sees**, through `Monitor` (KIT-988). **Closed once its rule
+  is merged; open until then.** `coding-tools` checks the newest ticket session.
 - **The dispatcher listening on every network interface** once `CYRUS_HOST_EXTERNAL=true`
   loads. **Closed once the Step 5 rule is applied and card CK-C4 passes; open until then.**
   No setting keeps the signature check and drops the every-interface listen.
@@ -1118,8 +1215,13 @@ These came out of reading the dispatcher's source for this build.
 - Whether a later dispatcher lets the chat grant hold part of a server. In 0.2.69 it
   appends the whole server whatever the grant names (`ToolPermissionResolver.js:72-77`)
   (KIT-117).
-- That the tracker's hosted server lists the six diff tools for the dispatcher's token at
-  all. `chat-tools` reads the live list (KIT-212).
+- Which of the tracker's tools, by old name or current, its hosted server lists for the
+  dispatcher's token. `coding-tools` reads the newest ticket session's list (KIT-988).
+- Whether a coding session holds `Monitor`. The dispatcher's source names it for ticket
+  sessions; no such session's list has been read (KIT-988).
+- That a `*` in a rule's server part works on the dispatcher's own Claude Code. Its changelog
+  says so since 2.1.166, and 0.2.73 runs 2.1.281. `coding-tools` fails when it doesn't
+  (KIT-988).
 - That a chat session refuses a call to a denied tool. The local test on the same build
   measured the tool list, and made no model call (KIT-212).
 - Whether a sandboxed coding session can actually reach Slack with the chat token, through
@@ -1204,6 +1306,6 @@ The card walks these, with every command filled in from your conf:
 6. Check the port block is still loaded: `sudo pfctl -a com.apple/250.pipeline-dispatcher-port -s rules`.
 
 Keep the fences, the grant and the port block. Removing the grant key restores the
-built-in list, `Monitor` and `Task` included, at the next restart. The port block costs
+built-in list, `Task` included, at the next restart. The port block costs
 nothing while the dispatcher listens on this machine only. Afterwards `verify` reports the
 env and front-door rows as not applied: that is what off looks like.

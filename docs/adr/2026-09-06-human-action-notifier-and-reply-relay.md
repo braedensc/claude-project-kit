@@ -862,3 +862,34 @@ page says the acceptance check asked.
 It belongs to the finding job's group, so nothing else changes: the notifier accepts it only
 from `finding_actor_ids`, applies no label, asks nothing of the owner, and pages once per
 finding ticket across both marks. The table now has twenty-five marks.
+
+## Update 2026-12-24 — the tracker renamed its tools, and `verify` reads a ticket session's list (KIT-988)
+
+**What was open.** The six tracker rules of 2026-10-10 hold exact names. The tracker has
+renamed its tools since: `merge_diff` became `MergePullRequest`, `submit_diff_review` became
+`SubmitPullRequestReview`, and `EnablePullRequestAutoMerge` is new. No rule matched a new
+name, so a coding session could merge or approve through the tracker. Nothing noticed.
+`chat-tools` reads the newest chat session's list, and since the cutover (KIT-492) no chat
+session starts.
+
+**Decision.** Piece 5 gains eight rules. Seven take the tracker's current tools that merge,
+review or change a pull request, as `mcp__*__<name>`. Claude Code takes a `*` in a deny
+rule's tool name since 2.1.166, so one rule holds however a session spells the server. The
+eighth is `Monitor`. It runs a shell command, which a hook on Bash does not see before Claude
+Code 2.1.314. No part of the pipeline uses it. The old six stay, because nobody has
+measured which names the role account's connection offers.
+
+**`verify` gains `coding-tools`.** It reads the start-up list of the newest ticket session
+that held the tracker's tools. It judges each tool by the words in its name, so a later
+rename is seen. It names each such tool that no live rule takes. It fails when a rule was
+there before the session started and the tool was in the list all the same. It says
+`UNKNOWN`, never a pass, when it has no list from the last seven days. A session's first list
+can miss the tracker, which connects in the background, as a deployment's chat session
+showed on 2026-11-09. So it reads on to the list a later turn writes.
+
+**Why not a list of allowed tools.** The tracker had 147 tools on 2026-12-24 and adds more.
+Each harmless one would read as a fault until the kit named it.
+
+**What it does not close.** A tool whose name says none of the words is not seen.
+`PostComment` and `ResolveComment` stay, because tickets need them. The tracker can also run
+automations, and no rule here judges what one is told to do.

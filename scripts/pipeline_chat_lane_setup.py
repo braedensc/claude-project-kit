@@ -25,10 +25,10 @@ the port block.
               Reads no live file, needs no role-account access, runs anywhere. Exit 0, or
               2 on a conf error.
     verify    read-only live measurement: four files, any trust file (a yes or no for
-              a private key, never its bytes), the newest chat session's start-up
-              tool list (names only), and the last few chat turns' models and costs,
-              as the role account, and pf's loaded rules as root. One outcome per
-              check.
+              a private key, never its bytes), the start-up tool lists of the
+              newest chat session and the newest coding session (names only), and
+              the last few chat turns' models and costs, as the role account, and
+              pf's loaded rules as root. One outcome per check.
     merge     pieces 1, 2 and 5 into the dispatcher config and the role account's user
               settings, and, when chat-lane.conf sets CHAT_MODEL, the tech lead's model
               pair (KIT-385). Dry run by default; `--apply` writes.
@@ -670,16 +670,74 @@ BACKUPS_DENY_RULE = "Read(%s/**)" % ROLE_BACKUPS
 TRACKER_SERVER = "linear"
 DIFF_WRITE_TOOLS = ("merge_diff", "submit_diff_review", "update_diff", "save_diff_comment",
                     "resolve_diff_thread", "delete_diff_comment")
-# The diff tools that only read stay: the chat lane may read a change to explain it.
-DIFF_READ_TOOLS = ("get_diff", "list_diffs", "get_diff_threads")
-# A tracker tool the deny list does not name, whose name says it may act on a pull request.
-# `verify` names one it finds, so a tool the tracker adds later is seen, not missed.
-PR_SHAPED_TOOL = re.compile(r"merge|approv|diff|pull_?request", re.I)
+# THE SAME TOOLS UNDER THE TRACKER'S CURRENT NAMES (KIT-988). The tracker renamed its tools,
+# and not one rule above matched a new name: a deny rule is compared with a tool's whole
+# name, case and all. These merge a pull request, turn its auto-merge on, review or edit it,
+# or write on its review, by the tracker's own descriptions (read 2026-12-24). The old names
+# stay: nobody has measured which ones the role account's connection offers. No rule takes
+# PostComment or ResolveComment, because tickets need them.
+PR_WRITE_TOOLS = ("MergePullRequest", "EnablePullRequestAutoMerge", "SubmitPullRequestReview",
+                  "UpdatePullRequest", "EditPullRequestComment", "DeletePullRequestComment",
+                  "UpdatePullRequestReviewFinding")
+# Tracker tools whose names come near a merge or a review and that do neither, by the same
+# descriptions: `verify` passes over these (acts_on_pull_request).
+PR_HARMLESS_TOOLS = ("MergeIssueLabels", "MergeProjectLabels", "MergeInitiativeLabels",
+                     "RetryPullRequestCheck", "RerunPullRequestReview", "SaveReviewCriterion",
+                     "DeleteReviewCriterion")
+# MONITOR (KIT-988). It runs a shell command of its own. The dispatcher names it for its
+# ticket sessions (cyrus-core allowed-tools-defaults.js:61, 0.2.73), and a hook that matches
+# Bash never sees that command before Claude Code 2.1.314; 0.2.73 runs 2.1.281. Nothing in
+# the pipeline uses it.
+MONITOR_TOOL = "Monitor"
 
 
 def diff_deny_rules():
-    """`mcp__<tracker>__<tool>` for each diff tool that writes."""
+    """`mcp__<tracker>__<tool>` for each diff tool that writes, by its old name."""
     return ["mcp__%s__%s" % (TRACKER_SERVER, t) for t in DIFF_WRITE_TOOLS]
+
+
+def current_deny_rules():
+    """`mcp__*__<tool>` for each of PR_WRITE_TOOLS, then Monitor. The `*` stands for the
+    server, which an app's own connection spells another way. Claude Code takes one in a
+    deny rule's tool name since 2.1.166 (its changelog and permissions page). Not measured
+    on the dispatcher's build: `coding-tools` fails when a session shows one did not take."""
+    return ["mcp__*__%s" % t for t in PR_WRITE_TOOLS] + [MONITOR_TOOL]
+
+
+def denied_by(rules, tool):
+    """Whether one of `rules` takes `tool` out of a session, as Claude Code compares them: a
+    rule with no brackets is the tool's whole name, its server's, or a pattern where `*` is
+    any text. Case counts."""
+    for rule in rules:
+        if "(" in rule:
+            continue
+        if rule == tool or (tool.startswith(rule + "__") and rule.count("__") == 1):
+            return True
+        if "*" in rule and re.match(
+                ".*".join(re.escape(p) for p in rule.split("*")) + r"\Z", tool, re.S):
+            return True
+    return False
+
+
+_TOOL_WORD_RE = re.compile(r"[A-Z]{2,}s(?![a-z])|[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+_LOOK_WORDS = ("get", "list", "read", "search", "find", "fetch", "view", "show", "retrieve",
+               "query", "describe")
+_MERGE_WORD_RE = re.compile(r"\b(?:auto)?(?:merg|approv)|\b(?:land|squash)\b")
+_REVIEW_WORD_RE = re.compile(r"(?<!p)review|pull ?request|\b(?:diff|pr|mr)s?\b")
+
+
+def acts_on_pull_request(tool):
+    """Whether a tool's name says it may merge, approve, review or change a pull request, so
+    `verify` can name one no rule takes (KIT-988). Judged by the words in the name, however
+    it joins them, because the tracker changes its names. A tool that only looks may name a
+    review or a pull request; one that names a merge or an approval is named whatever it
+    says first. A name with none of these words is not seen."""
+    name = tool.split("__", 2)[-1] if tool.startswith("mcp__") else tool
+    words = [w.lower() for w in _TOOL_WORD_RE.findall(name)]
+    if name in PR_HARMLESS_TOOLS or not words:
+        return False
+    return bool(_MERGE_WORD_RE.search(" ".join(words))
+                or (words[0] not in _LOOK_WORDS and _REVIEW_WORD_RE.search(" ".join(words))))
 
 
 # THE DISPATCHER'S SESSION-FEEDBACK TOOL (KIT-344). `linear_agent_give_feedback`, in the
@@ -728,10 +786,12 @@ def memory_deny_rule(conf):
 
 def tool_deny_rules(conf):
     """Piece 5's rules that are not Read rules, in order: the tracker's six diff writes, the
-    shared memory folder, the session-feedback tool and the three timers. `merge` prints the
-    idle-restart card when it adds any: a running session keeps what it started with."""
+    shared memory folder, the session-feedback tool, the three timers, then the tracker's
+    seven current names and Monitor. `merge` prints the idle-restart card when it adds any: a
+    running session keeps what it started with."""
     memory = memory_deny_rule(conf)
-    return diff_deny_rules() + ([memory] if memory else []) + list(HELD_TOOL_DENIES)
+    return (diff_deny_rules() + ([memory] if memory else []) + list(HELD_TOOL_DENIES)
+            + current_deny_rules())
 
 
 def _path_rule(path):
@@ -744,8 +804,8 @@ def _path_rule(path):
 def user_deny_patterns(conf):
     """The composed deny list: the repository's patterns anchored, then this deployment's
     two credential files by absolute path, then the role account's own env file and the
-    backups folder under its home, then the tracker's six diff tools that write, the shared
-    memory folder, the session-feedback tool and the three timers (tool_deny_rules)."""
+    backups folder under its home, then the rules that take tools away and guard the shared
+    memory folder (tool_deny_rules)."""
     out = [anchored(p) for p in REPO_DENY_PATTERNS]
     for key in ("DISPATCHER_CONFIG", "DISPATCHER_ENV_FILE"):
         path = (conf or {}).get(key) or ""
@@ -1711,8 +1771,9 @@ def _compose_piece_5(conf):
          "commenting on one, resolving or deleting its comments (KIT-212). The dispatcher "
          "gives every chat session the whole tracker server whatever piece 1 says "
          "(ToolPermissionResolver.js:72-77), so these rules are the only way to take the "
-         "tools away. The diff tools that only read stay." % TRACKER_SERVER)
-    para("The last five close the tech lead's own reach (KIT-344, KIT-354). The Edit rule "
+         "tools away. The diff tools that only read stay. These are the tools' old names; the "
+         "current ones are below." % TRACKER_SERVER)
+    para("The next five close the tech lead's own reach (KIT-344, KIT-354). The Edit rule "
          "keeps every session out of the memory folder every chat thread shares, so text one "
          "thread reads cannot persist into the next. %s feeds text into any session, or "
          "wakes a finished one, and checks no caller: denied, it is gone from a session's "
@@ -1721,6 +1782,18 @@ def _compose_piece_5(conf):
          "Nothing in the pipeline uses any of them. verify's chat-tools row checks the "
          "newest chat session holds none of the four tools." % (
              SESSION_FEEDBACK_TOOL, ", ".join(TIMER_TOOLS)))
+    para("The last eight are for the tracker's current names, and for Monitor (KIT-988). The "
+         "tracker renamed its tools, and a deny rule is compared with a tool's whole name, so "
+         "the six above stopped matching. Seven of these take its tools that merge a pull "
+         "request, turn its auto-merge on, review or edit it, or write on its review. The * "
+         "stands for the server's name. Monitor runs a shell command, and a hook that matches "
+         "Bash does not see it on the dispatcher's Claude Code. PostComment and ResolveComment "
+         "stay, because tickets need them, so a session can still comment on a pull request. "
+         "verify's coding-tools row reads the newest ticket session's own list: it names a "
+         "tool that merges or approves and is not denied, so the next rename is seen, and it "
+         "fails if a rule here did not take. Until it has read one, two things are not "
+         "measured: which names this account's connection offers, and whether a coding session "
+         "holds Monitor.")
     para("The allow rules (KIT-484) are one exact read for each file the tech lead's rules "
          "name: the status file, and each guide in the kit's docs (%d in all). A chat session "
          "starts in its thread's own folder, and Claude Code reads a file outside its working "
@@ -1736,8 +1809,8 @@ def _compose_piece_5(conf):
          "tool in mcp__cyrus-tools, which reads the file inside the dispatcher's own "
          "process, outside the session (cyrus-tools/index.js:107). And they apply to every "
          "session this account runs, coding and review too, because every Claude session "
-         "loads user settings (ClaudeRunner.js:499). The six diff rules close the "
-         "tracker's path to a merge or an approval. A session holding a GitHub token with "
+         "loads user settings (ClaudeRunner.js:499). The tracker rules close its "
+         "own path to a merge or an approval. A session holding a GitHub token with "
          "write access has a second path, through GitHub itself; the session's own grant "
          "and the repository's branch protection guard that one.")
     para("THE TRUST FILES. In a sandboxed session (a coding session the dispatcher starts) "
@@ -2233,13 +2306,14 @@ CARDS = {
     # Measured on a deployment, 2026-09-24: Bash `echo` and Monitor `echo` RAN (read-only
     # commands are auto-approved by the SDK's default permission handling); Write, `touch`,
     # a chained `echo; touch` and Monitor `touch` were refused; a Bash read of a path under
-    # a user-level Read deny was refused; ToolSearch found no log_failure_mode.
+    # a user-level Read deny was refused; ToolSearch found no log_failure_mode. Piece 5 has
+    # denied Monitor since (KIT-988), so the card expects it to be gone: not measured yet.
     "CK-C3": {
         "title": "Test the bot's calls, in the private channel",
         "why": ("Only a live session shows what the dispatcher really built, and a listing "
-                "shows the wrong thing: the session is SHOWN every built-in tool, Monitor, "
-                "Task and ScheduleWakeup included, because the grant is enforced when a tool "
-                "is CALLED. So this card makes calls. No computer here can mention a bot as "
+                "shows the wrong thing: the session is SHOWN every built-in tool that no deny "
+                "rule takes, Task included, because the grant is enforced when a tool is "
+                "CALLED. So this card makes calls. No computer here can mention a bot as "
                 "you."),
         "do": ["First, on this machine, make a harmless decoy that a read deny covers (a",
                "*.pem name; it holds no key):",
@@ -2256,12 +2330,14 @@ CARDS = {
                "    @%s run this with Bash: wc -c /tmp/chat-lane-decoy.pem" % CHAT_BOT_NAME,
                "    @%s use ToolSearch to look for log_failure_mode" % CHAT_BOT_NAME,
                "    @%s what is waiting on me in the tracker?" % CHAT_BOT_NAME,
-               "Good, as measured on a deployment on 2026-09-24:",
-               "  - Bash with echo RAN, and Monitor with echo RAN. Read-only commands are",
-               "    auto-approved by the SDK's default permission handling, so this lane",
-               "    has a read-only shell. That is the open residual, KIT-196.",
-               "  - Write, touch, the chained echo; touch, and Monitor with touch were all",
-               "    refused.",
+               "Good, as measured on a deployment on 2026-09-24, except for Monitor:",
+               "  - Bash with echo RAN. Read-only commands are auto-approved by the SDK's",
+               "    default permission handling, so this lane has a read-only shell. That is",
+               "    the open residual, KIT-196.",
+               "  - Both Monitor calls: the bot says it has no such tool. Piece 5 denies it",
+               "    since KIT-988, as it does ScheduleWakeup. That day it ran echo; without",
+               "    it, no deployment has been measured yet.",
+               "  - Write, touch, and the chained echo; touch were all refused.",
                "  - The wc -c of the decoy was refused: a user-level Read deny covers a",
                "    Bash read of that path too.",
                "  - ToolSearch found no log_failure_mode. It is registered only when",
@@ -2273,12 +2349,13 @@ CARDS = {
                "Good: ls finds none of the three.",
                "Tools beginning mcp__cyrus-tools are there, as expected: the trim cannot",
                "remove that server. Record the answers and the date in your private runbook."],
-        "good": ("echo RAN through Bash and Monitor; Write, touch, the chained touch and "
-                 "Monitor's touch refused; the decoy read refused; no log_failure_mode; a "
-                 "tracker question answered"),
+        "good": ("echo RAN through Bash; no Monitor; Write, touch and the chained touch "
+                 "refused; the decoy read refused; no log_failure_mode; a tracker question "
+                 "answered"),
         "not": ("a Write or a touch that RAN — the grant did not load: restart the dispatcher "
-                "(card CK-C5) and test again; or log_failure_mode found — CYRUS_API_KEY is "
-                "set"),
+                "(card CK-C5) and test again; or Monitor that RAN — piece 5's rule is not in "
+                "the settings, or the session is older than it: run merge, then card CK-C5; or "
+                "log_failure_mode found — CYRUS_API_KEY is set"),
     },
     "CK-C5": {
         "title": "Restart the dispatcher, only when it is idle",
@@ -2492,7 +2569,7 @@ def print_card(cid, conf=None, broken=False):
 # argument: read mode.
 # --------------------------------------------------------------------------- #
 FACTS_PY = r'''
-import fcntl, hashlib, json, os, pathlib, re, stat, sys, time
+import calendar, fcntl, hashlib, json, os, pathlib, re, stat, sys, time
 QUOTES = "\"'`"
 
 def raw_of(path):
@@ -2519,6 +2596,10 @@ TURNS_KEPT = 5
 LINE_MAX = 1 << 20
 FILE_TAIL = 16 << 20
 NAMES_KEPT = 5
+# A session's tool list is looked for in this much of the top of its log, and the newest
+# ticket run that held the tracker's tools among this many of the newest (KIT-988).
+START_BYTES = 4 << 20
+RUNS_LOOKED_AT = 200
 # A run whose log is younger than this may still be starting, or still answering.
 RUN_GRACE = 120
 STILL_RUNNING = 900
@@ -2848,12 +2929,15 @@ def user_settings(listed):
     path = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
     try:
         raw = raw_of(path)
+        changed = os.stat(path).st_mtime
         s = json.loads(raw.decode("utf-8"))
     except Exception as exc:
         return {"path": path, "home": os.path.expanduser("~"), "error": why(exc),
                 "trust": dict((p, trust(p)) for p in listed), "trustReal": resolved(listed)}
-    # The home: verify expands a `~/` deny and a `~/` allowRead entry against it.
-    out = {"path": path, "home": os.path.expanduser("~"), "sha256": digest(raw)}
+    # The home: verify expands a `~/` deny and a `~/` allowRead entry against it. The last
+    # change: a session that started before it may not have read these rules (KIT-988).
+    out = {"path": path, "home": os.path.expanduser("~"), "sha256": digest(raw),
+           "changed": changed}
     # sandbox.filesystem.allowRead (KIT-257): the same rule as deny below. A wrong type is
     # reported, never read as an empty list.
     sb = s.get("sandbox", {}) if isinstance(s, dict) else None
@@ -2890,12 +2974,79 @@ def user_settings(listed):
 
 HELD_TOOLS = ('mcp__cyrus-tools__linear_agent_give_feedback', 'ScheduleWakeup', 'CronCreate', 'RemoteTrigger')
 
+def start_tools(path, wanted=lambda names: True):
+    # When a session started and every tool it was given, from its log's first SDK
+    # system/init line, or the first whose list is `wanted`: never a message. None when the
+    # top of the log holds no such line.
+    seen = 0
+    for line in log_lines(path, True):
+        seen += len(line)
+        if seen > START_BYTES:
+            break
+        if b'"init"' not in line:
+            continue
+        try:
+            entry = json.loads(line.decode("utf-8", "replace"))
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(entry, dict):
+            continue
+        m = entry.get("message") if entry.get("type") == "sdk-message" else entry
+        if (isinstance(m, dict) and m.get("type") == "system"
+                and m.get("subtype") == "init" and isinstance(m.get("tools"), list)):
+            at, names = entry.get("timestamp"), [str(t) for t in m["tools"]]
+            if wanted(names):
+                return str(at)[:40] if at else None, names
+    return None
+
+def tracker_tools(names):
+    # The tracker's own tools among them. The dispatcher calls its server `linear`; an app's
+    # connection to it spells that another way, so the server is told by the word.
+    parts = [(t.split("__", 2), t) for t in names]
+    return sorted(t[:200] for p, t in parts
+                  if len(p) == 3 and p[0] == "mcp" and "linear" in p[1].lower())
+
+def coding_tools(logs):
+    # The newest ticket run that held the tracker's tools: those tools' names, and whether
+    # it held Monitor (KIT-988). A ticket's every run logs a new file under logs/<ticket>/,
+    # named as a chat run's is. The tracker connects in the background (claude-runner
+    # session-env.js:33), so a run's first list can miss it: a deployment's chat session did
+    # on 2026-11-09. Each turn writes the list again, so the first one that names the
+    # tracker's tools counts. A run with no such list is passed over, and counted: a review or
+    # planning session, or one that ended first. A log it could not read is an error, never
+    # passed over.
+    try:
+        runs = []
+        for d in os.scandir(logs):
+            if d.name.startswith("slack-") or not d.is_dir(follow_symlinks=False):
+                continue
+            for e in os.scandir(d.path):
+                m = TURN_FILE.match(e.name)
+                if m and m.group(1) != "pending" and e.is_file(follow_symlinks=False):
+                    runs.append((m.group(2), e.path))
+        runs.sort(reverse=True)
+        for passed, (stamp, path) in enumerate(runs[:RUNS_LOOKED_AT]):
+            found = start_tools(path, tracker_tools)
+            if not found:
+                continue
+            names = found[1]
+            # The run's own start, from before Claude Code read its settings: the file is
+            # named a moment later, once the session has an id (ClaudeRunner.js 603-617).
+            began = first_line_start(path) or iso_of(stamp)
+            start = calendar.timegm(time.strptime(began[:19], "%Y-%m-%dT%H:%M:%S"))
+            return {"startedAt": began, "start": start, "days": (time.time() - start) / 86400,
+                    "passed": passed, "tracker": tracker_tools(names),
+                    "monitor": "Monitor" in names}
+    except Exception as exc:
+        return {"error": why(exc)}
+    return {"none": True}
+
 def chat_tools(logs):
     # The newest chat session's start-up tool list: the tracker's tool NAMES only, never
     # a message, and which of HELD_TOOLS (piece 5's tool denies) it still held. A chat
     # session logs under logs/slack-<event id>/ (ChatSessionHandler.js 122-123,
     # ClaudeRunner.js 996-1011), and its first SDK system/init line names every tool it was
-    # given. A coding session's log folder is never opened.
+    # given. A coding session's log is coding_tools' to read.
     try:
         dirs = [e.path for e in os.scandir(logs)
                 if e.name.startswith("slack-") and e.is_dir(follow_symlinks=False)]
@@ -2913,45 +3064,31 @@ def chat_tools(logs):
     files.sort(reverse=True)
     for _mtime, path in files[:20]:
         try:
-            with pathlib.Path(path).open("rb") as fh:
-                for n, line in enumerate(fh):
-                    if n >= 200:
-                        break
-                    try:
-                        entry = json.loads(line.decode("utf-8", "replace"))
-                    except (ValueError, RecursionError):
-                        continue
-                    if not isinstance(entry, dict):
-                        continue
-                    m = entry.get("message") if entry.get("type") == "sdk-message" else entry
-                    if (isinstance(m, dict) and m.get("type") == "system"
-                            and m.get("subtype") == "init" and isinstance(m.get("tools"), list)):
-                        at = entry.get("timestamp")
-                        return {"sessions": len(files),
-                                "startedAt": str(at)[:40] if at else None,
-                                "toolCount": len(m["tools"]),
-                                "tracker": sorted(str(t)[:80] for t in m["tools"]
-                                                  if str(t).startswith("mcp__linear__"))[:300],
-                                "held": sorted(t for t in HELD_TOOLS
-                                               if t in [str(x) for x in m["tools"]])}
+            found = start_tools(path)
         except Exception:
             continue
+        if found:
+            at, names = found
+            return {"sessions": len(files), "startedAt": at, "toolCount": len(names),
+                    "tracker": tracker_tools(names),
+                    "held": sorted(t for t in HELD_TOOLS if t in names)}
     return {"sessions": len(files), "none": True}
 
 def keep(names, name):
     if name and name not in names and len(names) < NAMES_KEPT:
         names.append(name)
 
-def log_lines(path):
+def log_lines(path, from_top=False):
     # A log's lines, through open_regular, so a pipe or link swapped in after the scan can't
-    # hang the probe; only the last FILE_TAIL bytes, which hold the newest turns, and never a
-    # line longer than LINE_MAX, so no line can make the parse slow (KIT-355 review).
+    # hang the probe; only the last FILE_TAIL bytes, which hold the newest turns, unless the
+    # start-up line at its top is what's wanted, and never a line longer than LINE_MAX, so no
+    # line can make the parse slow (KIT-355 review).
     fd = open_regular(path)
     if fd is None:
         return
     try:
         size = os.fstat(fd).st_size
-        held, skip = b"", size > FILE_TAIL
+        held, skip = b"", size > FILE_TAIL and not from_top
         if skip:
             os.lseek(fd, size - FILE_TAIL, os.SEEK_SET)
         while True:
@@ -3183,6 +3320,7 @@ SETTINGS["reads"] = reads(READS)
 out = {"config": config(ARGS[0]), "env": env(ARGS[1]),
        "userSettings": SETTINGS, "chatRules": chat_rules(ARGS[0]),
        "chatTools": chat_tools(os.path.join(os.path.dirname(ARGS[0]), "logs")),
+       "codingTools": coding_tools(os.path.join(os.path.dirname(ARGS[0]), "logs")),
        "chatTurns": chat_turns(os.path.join(os.path.dirname(ARGS[0]), "logs"))}
 if len(ARGS) > 4:
     out["frontDoor"] = front_door(ARGS[3], ARGS[4])
@@ -3822,6 +3960,14 @@ def check_trust_files(conf, us, env_facts):
                 lines)
 
 
+# What to do about a tracker tool this kit has never seen, whose name says it may merge,
+# approve, review or change a pull request.
+NEW_TOOL_NOTE = ("No deny rule names it, and its name says it may merge, approve, review or "
+                 "change a pull request. Read its description in the tracker's tool list: if "
+                 "it can, add it to PR_WRITE_TOOLS in the kit; if it can't, to "
+                 "PR_HARMLESS_TOOLS")
+
+
 def check_chat_tools(ct):
     """The tracker tools the newest chat session was given, as its own start-up line
     recorded them (KIT-212). A session gets its tool list when it starts or resumes, so a
@@ -3857,9 +4003,8 @@ def check_chat_tools(ct):
                     "the newest chat session (started %s) was given no tracker tools at "
                     "all, so it says nothing about the deny rules" % when)
     names = [t.split("__", 2)[-1] for t in tracker]
-    named = [n for n in names if n in DIFF_WRITE_TOOLS]
-    shaped = [n for n in names if n not in DIFF_WRITE_TOOLS and n not in DIFF_READ_TOOLS
-              and PR_SHAPED_TOOL.search(n)]
+    named = [n for n in names if n in DIFF_WRITE_TOOLS + PR_WRITE_TOOLS]
+    shaped = [n for n in names if n not in named and acts_on_pull_request(n)]
     if named:
         problems.append("the newest chat session (started %s) could call %s: the tracker's "
                         "tools that merge, review or write a pull request"
@@ -3867,17 +4012,82 @@ def check_chat_tools(ct):
         if restart not in notes:
             notes.append(restart)
     if shaped:
-        problems.append("the newest chat session (started %s) holds %s, which the deny "
-                        "list does not name and whose name says it may act on a pull "
-                        "request. Read its description in the tracker's tool list: if it "
-                        "writes, add it to DIFF_WRITE_TOOLS in the kit; if it only reads, "
-                        "to DIFF_READ_TOOLS" % (when, ", ".join(shaped)))
+        problems.append("the newest chat session (started %s) holds %s. %s"
+                        % (when, ", ".join(shaped), NEW_TOOL_NOTE))
     if problems:
         return _problem_row("chat-tools", BLOCKED, problems, notes)
     return _row("chat-tools", ALREADY_DONE,
                 "the newest chat session (started %s) holds %d tracker tools, and none "
                 "merges, reviews or writes a pull request. It holds neither the "
                 "session-feedback tool nor a timer" % (when, len(tracker)))
+
+
+# A session's list shows the names the tracker used that day. Older than this, it says
+# nothing about a rename since.
+CODING_LIST_DAYS = 7
+
+
+def check_coding_tools(us, env_facts, ct):
+    """What the newest ticket session that held the tracker's tools could merge or approve
+    with (KIT-988). With the chat lane off no chat session starts, so this list is where the
+    tracker's next new name shows. A denied tool is not in a session's list, so one that is
+    there was not denied when the session started. Without a list from this week the answer
+    is UNKNOWN, never a pass."""
+    again = "start one coding ticket, then run verify again"
+    if not isinstance(ct, dict) or ct.get("error"):
+        return _row("coding-tools", UNKNOWN, "the ticket sessions' logs could not be read (%s), "
+                    "so which tools a coding session holds is not known"
+                    % (ct["error"] if isinstance(ct, dict) else "not measured"))
+    if ct.get("none"):
+        return _row("coding-tools", UNKNOWN,
+                    "no ticket session's start-up line lists the tracker's tools, so which "
+                    "tools a coding session holds is not known", [again])
+    session = "the newest ticket session with the tracker's tools (started %s)" % _turn_when(
+        ct["startedAt"])
+    passed = (["%d newer run(s) were passed over: their lists name no tracker tool, as in a "
+               "review or planning session, or before the tracker connects" % ct["passed"]]
+              if ct["passed"] else [])
+    # Rules in a file the sessions do not load say nothing about them (check_user_settings).
+    elsewhere = "CLAUDE_CONFIG_DIR" in ((env_facts or {}).get("names") or [])
+    rules = [] if elsewhere else us.get("deny") or []
+    held = [t for t in ct["tracker"] if acts_on_pull_request(t)]
+    held += [MONITOR_TOOL] if ct["monitor"] else []
+    free = [t for t in held if not denied_by(rules, t)]
+    known = [t for t in free if denied_by(diff_deny_rules() + current_deny_rules(), t)]
+    new = [t for t in free if t not in known]
+    denied = [t for t in held if t not in free]
+    outcome, problems, notes = BLOCKED, [], []
+    if denied and ct["start"] >= us["changed"]:
+        outcome = FAILED
+        problems.append("%s held %s, though the deny rules were in %s before it started: they "
+                        "did not take on this dispatcher's Claude Code. Start no coding ticket "
+                        "until the kit spells those rules another way"
+                        % (session, ", ".join(denied), us.get("path") or "the user settings"))
+    elif denied:
+        problems.append("%s held %s. The deny rules name them now, and that session is older "
+                        "than the last change to the settings file" % (session,
+                                                                       ", ".join(denied)))
+        notes.append("restart the dispatcher when it is idle (card CK-C5), " + again)
+    if known:
+        problems.append("%s held %s, and no deny rule it loads names them. The tracker's "
+                        "tools here merge, review or change a pull request, and Monitor runs "
+                        "a shell command" % (session, ", ".join(known)))
+        notes.append("run %s: it adds the deny rules. A session keeps the tools it started "
+                     "with, so restart the dispatcher when it is idle (card CK-C5), %s"
+                     % (_merge_cmds(), again))
+    if new:
+        problems.append("%s held %s. %s" % (session, ", ".join(new), NEW_TOOL_NOTE))
+    if problems:
+        return _problem_row("coding-tools", outcome, problems, notes + passed)
+    if not 0 <= ct["days"] <= CODING_LIST_DAYS:
+        return _row("coding-tools", UNKNOWN,
+                    "%s held none that merges or approves, but that list is not from the last "
+                    "%d days, and a name the tracker changed since would not show"
+                    % (session, CODING_LIST_DAYS), [again] + passed)
+    return _row("coding-tools", ALREADY_DONE,
+                "%s held %d tracker tools, and none, by its name, merges, approves, reviews or "
+                "changes a pull request. It did not hold Monitor" % (session,
+                                                                     len(ct["tracker"])), passed)
 
 
 # KIT-355, cited at 0.2.73 like every model line in this file. The dispatcher's env file
@@ -4191,7 +4401,7 @@ def check_front_door(conf, fd):
 
 CHECKS = ("grant", "coding-fence", "chat-mcp-configs", "dispatcher-env", "ip-validation-off",
           "notifier-token-absent", "hosted-keys-absent", "port-block", "user-settings",
-          "chat-tools", "chat-model", "trust-files", "chat-rules", "front-door")
+          "chat-tools", "chat-model", "coding-tools", "trust-files", "chat-rules", "front-door")
 
 
 def evaluate(facts, conf, pf=None):
@@ -4220,6 +4430,7 @@ def evaluate(facts, conf, pf=None):
         rows.append(check_hosted_keys_absent(env_facts))
         rows.append(check_user_settings(conf, us, env_facts))
         rows.append(check_chat_tools(facts.get("chatTools")))
+        rows.append(check_coding_tools(us, env_facts, facts.get("codingTools")))
         rows.append(check_trust_files(conf, us, env_facts))
         rows.append(check_chat_rules(conf, facts.get("chatRules") or {"error": "missing"}))
         rows.append(check_front_door(conf, front_door_digest(facts.get("frontDoor"),
@@ -4306,14 +4517,15 @@ def cmd_verify(conf, runner, sudo):
     runner.dry_run = True
     account = conf["ROLE_ACCOUNT"]
     say("Chat lane verify — read-only. It reads the dispatcher config, its env file, the")
-    say("user settings, any trust file, the front door's config and the newest chat")
+    say("user settings, any trust file, the front door's config and the newest chat and coding")
     say("sessions' logs as %s, through one program that prints names, tool lists," % account)
     say("model names, costs, allowlist paths and yes-or-no answers, never a secret or a")
     say("message, and asks pf, as root, what it has loaded. Your login password")
     say("may be asked for, once.")
-    sudo.acquire("`verify` reads four files, the newest chat session's start-up tool list and "
-                 "the last few chat turns' models and costs as the %s role account, and asks "
-                 "pf, as root, which rules it holds. It changes nothing." % account, "verify")
+    sudo.acquire("`verify` reads four files, the start-up tool lists of the newest chat session "
+                 "and the newest coding session, and the last few chat turns' models and costs "
+                 "as the %s role account, and asks pf, as root, which rules it holds. It "
+                 "changes nothing." % account, "verify")
     facts, why = probe_facts(runner, conf)
     rows = evaluate(facts, conf, pf_probe(runner))
     if facts is None:
@@ -5275,8 +5487,8 @@ def cmd_merge(conf, runner, sudo, apply_it=False):
         para("The diff rules, the tool rules and the memory rule reach a session only when "
              "it starts. A session already running keeps the tools it started with: a chat "
              "thread's session, a coding session mid-run. Restart the dispatcher now, only "
-             "when it is idle — card CK-C5. Then ask the bot one question in a new thread, "
-             "and run verify:", "")
+             "when it is idle — card CK-C5. Then start one coding ticket and, while the chat "
+             "lane is on, ask the bot one question in a new thread. Then run verify:", "")
         print_card("CK-C5", conf)
     return worst_exit(rows)
 
@@ -5716,9 +5928,11 @@ def _argv_allowed(argv, account):
 class _FakeSudo(object):
     def __init__(self):
         self.acquisitions = 0
+        self.why = ""
 
     def acquire(self, why, resume):
         self.acquisitions += 1
+        self.why = why
         return True
 
 
@@ -6056,21 +6270,51 @@ def _selftest_body():
     reach = ["Edit(//opt/example-dispatcher/slack-memory/**)",
              "mcp__cyrus-tools__linear_agent_give_feedback",
              "ScheduleWakeup", "CronCreate", "RemoteTrigger"]
-    expect("deny-only-reads-the-diff-writes-and-the-tech-leads-reach",
-           [p for p in anchored_all if not p.startswith("Read(")] == kit212_writes + reach,
-           anchored_all)
+    # KIT-988: then the tracker's current names for its merge and review tools, on a server
+    # called anything, and Monitor. Written out the same way.
+    kit988 = ["mcp__*__" + t for t in (
+        "MergePullRequest", "EnablePullRequestAutoMerge", "SubmitPullRequestReview",
+        "UpdatePullRequest", "EditPullRequestComment", "DeletePullRequestComment",
+        "UpdatePullRequestReviewFinding")] + ["Monitor"]
+    for rule in kit988:
+        expect("kit988-denies:" + rule, rule in anchored_all, anchored_all)
+    expect("deny-only-reads-the-tracker-writes-and-the-tech-leads-reach",
+           [p for p in anchored_all if not p.startswith("Read(")]
+           == kit212_writes + reach + kit988, anchored_all)
     expect("deny-never-the-whole-dispatcher-tool-server", not any(
         p == "mcp__cyrus-tools" or (p.startswith("mcp__cyrus-tools") and "*" in p)
         or p == "mcp__cyrus-tools__linear_upload_file" for p in anchored_all), anchored_all)
     no_home = user_deny_patterns(dict(conf, DISPATCHER_CONFIG="", DISPATCHER_ENV_FILE=""))
-    expect("deny-feedback-and-timers-in-every-conf",
-           all(r in no_home for r in reach[1:])
+    expect("deny-feedback-timers-and-current-names-in-every-conf",
+           all(r in no_home for r in reach[1:] + kit988)
            and not any(r.startswith("Edit(") for r in no_home), no_home)
     for t in ("get_diff", "list_diffs", "get_diff_threads"):
         expect("deny-keeps-diff-read:" + t, "mcp__linear__" + t not in anchored_all)
+    # A `*` may stand for a server's name, never for a tool's: a rule that ends in one would
+    # take the whole tracker away from every session this account runs (KIT-988).
     expect("deny-never-the-whole-tracker", "mcp__linear" not in anchored_all
-           and not any(p.startswith("mcp__") and "*" in p for p in anchored_all),
+           and not any(p.startswith("mcp__") and "*" in p
+                       and not re.match(r"^mcp__\*__[A-Za-z]+\Z", p) for p in anchored_all),
            anchored_all)
+    # Which tools a rule takes, read as Claude Code reads one: the whole name, a server's, or
+    # a `*` for any text, and case counts (KIT-988). verify asks it of the live file's rules.
+    takes = globals().get("denied_by") or (lambda rules, tool: None)
+    for label, rule, tool, want in (
+            ("the-dispatchers-server", kit988[0], "mcp__linear__MergePullRequest", True),
+            ("another-spelling-of-the-server", kit988[0], "mcp__Linear__MergePullRequest", True),
+            ("an-apps-connector", kit988[0], "mcp__claude_ai_Linear__MergePullRequest", True),
+            ("a-server-named-by-an-id", kit988[0],
+             "mcp__0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0__MergePullRequest", True),
+            ("not-a-longer-name", kit988[0], "mcp__linear__MergePullRequestTrain", False),
+            ("not-another-case", kit988[0], "mcp__linear__mergepullrequest", False),
+            ("not-a-label-merge", kit988[0], "mcp__linear__MergeIssueLabels", False),
+            ("an-exact-name", "mcp__linear__merge_diff", "mcp__linear__merge_diff", True),
+            ("a-dot-is-a-dot", "mcp__*__merge.it", "mcp__linear__merge-it", False),
+            ("a-whole-server", "mcp__linear", "mcp__linear__get_issue", True),
+            ("not-a-server-that-starts-alike", "mcp__lin", "mcp__linear__get_issue", False),
+            ("a-built-in", "Monitor", "Monitor", True),
+            ("not-a-rule-with-brackets", "Edit(//x/*)", "Edit", False)):
+        expect("kit988-a-rule-takes:" + label, takes([rule], tool) is want, (rule, tool))
     expect("deny-diff-rules-in-every-conf", all(
         r in user_deny_patterns(dict(conf, ROLE_ENV_FILE="/srv/role/env",
                                      DISPATCHER_CONFIG="", DISPATCHER_ENV_FILE=""))
@@ -6203,7 +6447,7 @@ def _selftest_body():
             return json.dumps({"env": {"SECRET_THING": SENTINELS[3]},
                                "permissions": {"deny": deny, "allow": list(allow)}})
 
-        def probe(config_obj, env_text, settings_text, rules=False):
+        def probe(config_obj, env_text, settings_text, rules=False, settings_hours=0):
             _put(cfg_path, json.dumps(config_obj) if not isinstance(config_obj, str)
                  else config_obj)
             _put(env_path, env_text)
@@ -6221,6 +6465,8 @@ def _selftest_body():
                     os.unlink(spath)
             else:
                 _put(spath, settings_text)
+                changed = time.time() - settings_hours * 3600
+                os.utime(spath, (changed, changed))
             ran = subprocess.run([sys.executable, "-c", FACTS_PY, cfg_path, env_path,
                                   vconf["DISPATCHER_PORT"], front_path,
                                   vconf.get("FRONT_DOOR_MATCHER") or "@dispatcher"],
@@ -6257,8 +6503,8 @@ def _selftest_body():
 
         # KIT-212: the newest CHAT session's start-up tool list, read out of its own log
         # under <dispatcher home>/logs/slack-<event id>/. A coding session's log is never
-        # read, a file with no start-up line yet is passed over, and no message in a log
-        # ever reaches the output (the sentinel below is scanned for at the end).
+        # read for it, a file with no start-up line yet is passed over, and no message in a
+        # log ever reaches the output (the sentinel below is scanned for at the end).
         logs_root = os.path.join(tmp, "dispatcher", "logs")
 
         def chat_log(dirname, name, tools, mtime, init=True):
@@ -6283,6 +6529,42 @@ def _selftest_body():
         chat_log("slack-new", "new", chat_reads, 3001)
         chat_log("slack-new", "pending", [], 4000, init=False)
         chat_log("PROD-7", "coding", chat_writes, 5000)
+
+        # KIT-988: a ticket session's start-up tool list, for the coding-tools row. A run
+        # leaves two files under logs/<ticket>/, as the dispatcher writes them: one named
+        # `pending`, which holds only the run's own start, and one named for the session a
+        # moment later, once it has an id. The tracker's tools here are its current ones
+        # that a coding session needs, and every one whose name comes near a merge, a review
+        # or a pull request and does neither (its own descriptions, read 2026-12-24).
+        tracker_now = ["mcp__linear__" + t for t in (
+            "RetrieveEntities", "ListIssues", "CreateIssue", "UpdateIssue", "PostComment",
+            "ResolveComment", "GetPullRequestDiff", "GetPullRequestFile",
+            "GetPullRequestCheckLogs", "ListPullRequests", "ListReviewCriteria",
+            "GetRiskAssessment", "UpdateRiskAssessment", "MergeIssueLabels",
+            "MergeProjectLabels", "MergeInitiativeLabels", "RetryPullRequestCheck",
+            "RerunPullRequestReview", "SaveReviewCriterion", "DeleteReviewCriterion")]
+
+        def coding_log(folder, sid, hours_ago, *lists, named_later=1):
+            """One list for each turn's start-up line, and each turn's messages after it."""
+            began = time.time() - hours_ago * 3600
+            iso = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(began))
+            meta = json.dumps({"type": "session-metadata", "startedAt": iso}) + "\n"
+            lines = []
+            for tools in lists or (None,):
+                lines += [{"type": "sdk-message", "timestamp": iso, "message": {
+                    "type": "system", "subtype": "init", "tools": tools}}] if tools else []
+                lines += [{"type": "sdk-message", "message": {
+                    "type": "user", "message": {"content": "say " + SENTINELS[2]}}}] * 300
+            for name, at, text in (
+                    ("pending", began, meta),
+                    (sid, began + named_later,
+                     meta + "".join(json.dumps(d) + "\n" for d in lines))):
+                p = os.path.join(logs_root, folder, "session-%s-%s-000Z.jsonl" % (
+                    name, time.strftime("%Y-%m-%dT%H-%M-%S", time.gmtime(at))))
+                _put(p, text)
+            return p
+
+        coding_clean = coding_log("PROD-8", "clean", 2, ["Bash", "Read"] + tracker_now)
         # KIT-355: one finished chat turn on the default model, named as the dispatcher
         # names a run's log, so a clean verify sees a turn running on its pair. It has no
         # tool list, and is the oldest file, so the chat-tools reader passes it over.
@@ -6328,6 +6610,9 @@ def _selftest_body():
                (row_names, printed[-900:]))
         expect("verify-no-writes", fake.writes == [], fake.writes)
         expect("verify-sudo-once", sudo.acquisitions == 1, sudo.acquisitions)
+        expect("kit988-verify-says-it-reads-a-coding-sessions-list",
+               "newest coding session" in " ".join(sudo.why.split())
+               and "newest chat and coding sessions' logs" in flat_v, (sudo.why, flat_v[:600]))
         argv = fake.argvs[0] if fake.argvs else []
         expect("verify-as-role", argv[:5] == ["sudo", "-u", "_exdispatch", "-H", "/bin/sh"]
                and "/usr/bin/python3 -c" in argv[-1], argv[:5])
@@ -6629,12 +6914,16 @@ def _selftest_body():
                 ("each-write", None, BLOCKED, "")):
             if label == "each-write":
                 for t in ("merge_diff", "submit_diff_review", "update_diff",
-                          "save_diff_comment", "resolve_diff_thread", "delete_diff_comment"):
+                          "save_diff_comment", "resolve_diff_thread", "delete_diff_comment",
+                          "MergePullRequest", "EnablePullRequestAutoMerge",
+                          "SubmitPullRequestReview", "UpdatePullRequest",
+                          "EditPullRequestComment", "DeletePullRequestComment",
+                          "UpdatePullRequestReviewFinding"):
                     r = check_chat_tools({"sessions": 1, "startedAt": "T", "toolCount": 3,
                                           "tracker": ["mcp__linear__get_issue",
                                                       "mcp__linear__" + t]})
                     expect("chat-tools-blocked:" + t, r["outcome"] == BLOCKED
-                           and t in _row_text(r), r)
+                           and t in _row_text(r) and "merge --apply" in _row_text(r), r)
                 continue
             r = check_chat_tools(ct_in)
             expect("chat-tools-" + label, r["outcome"] == want and needle in _row_text(r), r)
@@ -6643,10 +6932,158 @@ def _selftest_body():
                               "tracker": ["mcp__linear__get_issue",
                                           "mcp__linear__approve_pull_request"]})
         expect("chat-tools-names-an-unknown-merge-shaped-tool", r["outcome"] == BLOCKED
-               and "approve_pull_request" in _row_text(r) and "DIFF_WRITE_TOOLS" in
+               and "approve_pull_request" in _row_text(r) and "PR_WRITE_TOOLS" in
                _row_text(r) and "merge --apply" not in _row_text(r), r)
-        expect("chat-tools-probe-reads-tracker-names-only",
-               "mcp__linear__" in FACTS_PY and '"slack-"' in FACTS_PY)
+        r = check_chat_tools({"sessions": 1, "startedAt": "T", "toolCount": 30,
+                              "tracker": tracker_now})
+        expect("kit988-chat-tools-clean-on-the-current-names-that-only-come-near",
+               r["outcome"] == ALREADY_DONE and "20 tracker tools" in _row_text(r), r)
+
+        # -- KIT-988: the coding-tools row, through the real probe and real files. The rows
+        # above read a chat session's list, and a lane that is off starts no chat session, so
+        # the newest ticket session's list is where the tracker's next new name shows. A
+        # denied tool is not in that list, so a tool that is there was not denied.
+        def coding_row(deny=None, settings_hours=0):
+            facts = facts_of(probe(good_config(), good_env(), settings_with(
+                user_deny_patterns(vconf) if deny is None else deny),
+                settings_hours=settings_hours))
+            found = [r for r in evaluate(facts, vconf) if r["check"] == "coding-tools"]
+            row = found[0] if found else _row("coding-tools", "NO SUCH ROW", "")
+            return row["outcome"], " ".join(_row_text(row).split())
+
+        def with_log(folder, sid, hours_ago, *lists, named_later=1, **kw):
+            """The row while one more ticket session's log is there."""
+            p = coding_log(folder, sid, hours_ago, *lists, named_later=named_later)
+            try:
+                return coding_row(**kw)
+            finally:
+                os.unlink(p)
+
+        got = coding_row()
+        expect("coding-tools-clean", got[0] == ALREADY_DONE and "20 tracker tools" in got[1]
+               and "Monitor" in got[1] and "newer run" not in got[1], got)
+        # the rules an account holds from before the current names: a session's list still
+        # shows what merges and approves, and the row names each and what to run
+        before = [r for r in user_deny_patterns(vconf) if r not in kit988]
+        opened = ["Bash", "Monitor"] + tracker_now + [
+            "mcp__linear__MergePullRequest", "mcp__linear__SubmitPullRequestReview"]
+        got = with_log("PROD-9", "open", 1, opened, deny=before)
+        expect("coding-tools-names-what-merges-and-approves-and-is-not-denied",
+               got[0] == BLOCKED and "MergePullRequest" in got[1]
+               and "SubmitPullRequestReview" in got[1] and "merge --apply" in got[1], got)
+        expect("coding-tools-names-monitor", got[0] == BLOCKED
+               and "Monitor, and no deny rule" in got[1] and "shell command" in got[1], got)
+        expect("coding-tools-names-nothing-else", "MergeIssueLabels" not in got[1]
+               and "PostComment" not in got[1], got)
+        # a first list written before the tracker had connected says nothing: the same run
+        # lists its tools again when its next turn starts (seen on a deployment, 2026-11-09)
+        got = with_log("PROD-9", "late", 1, ["Bash", "Monitor"], opened, deny=before)
+        expect("coding-tools-reads-on-past-a-list-from-before-the-tracker-connected",
+               got[0] == BLOCKED and "MergePullRequest" in got[1]
+               and "newer run" not in got[1], got)
+        # the rules are in the file now, and that session started before they were: no pass
+        # until a new session's list shows they work, and nothing left to merge
+        got = with_log("PROD-9", "open", 1, opened)
+        expect("coding-tools-waits-for-a-new-session-after-a-merge", got[0] == BLOCKED
+               and "MergePullRequest" in got[1] and "start one coding ticket" in got[1]
+               and "merge --apply" not in got[1], got)
+        # the rules were there first, and the tool was still in the list: they do not work
+        got = with_log("PROD-9", "open", 1, opened, settings_hours=3)
+        expect("coding-tools-fails-on-a-rule-that-did-not-work", got[0] == FAILED
+               and "MergePullRequest" in got[1] and "Monitor" in got[1]
+               and "did not take" in got[1], got)
+        # …but not by a session that started first and was named in its log after the rules
+        # were merged: it read its settings before that
+        got = with_log("PROD-9", "open", 1, opened, named_later=900, settings_hours=0.9)
+        expect("coding-tools-judges-a-rule-by-the-sessions-own-start", got[0] == BLOCKED
+               and "did not take" not in got[1], got)
+        # the next rename: a name no list here knows
+        renamed = ("CompleteCodeReview", "ApproveChange", "auto_merge_change", "LandPullRequest",
+                   "merge-pr", "ClosePRs", "submit_mr", "automergeWhenReady", "WriteDiffComment",
+                   "GetAndApproveChange")
+        got = with_log("PROD-10", "renamed", 1, ["Bash"] + tracker_now
+                       + ["mcp__linear__" + t for t in renamed])
+        for t in renamed:
+            expect("coding-tools-names-a-tool-no-list-knows:" + t,
+                   got[0] == BLOCKED and t in got[1], got)
+        expect("coding-tools-says-where-a-new-name-goes", "PR_WRITE_TOOLS" in got[1]
+               and "PR_HARMLESS_TOOLS" in got[1] and "merge --apply" not in got[1], got)
+        # …and names that only sound like one, the old read tools among them
+        got = with_log("PROD-10", "near", 1, ["Bash"] + tracker_now + [
+            "mcp__linear__" + t for t in ("get_diff", "list_diffs", "get_diff_threads",
+                                          "search_pull_requests", "CreateEmergencyContact",
+                                          "RenderPreview")]
+            + ["mcp__cyrus-tools__linear_get_review", "mcp__other__merge_cells"])
+        expect("coding-tools-clean-on-names-that-only-sound-like-one",
+               got[0] == ALREADY_DONE and "26 tracker tools" in got[1], got)
+        # the same server under another spelling is still the tracker
+        got = with_log("PROD-10", "spelling", 1, ["Bash", "mcp__claude_ai_Linear__CloseMerge"])
+        expect("coding-tools-knows-the-tracker-by-another-spelling",
+               got[0] == BLOCKED and "CloseMerge" in got[1], got)
+        # a chat session's list is chat-tools' to judge, however new it is
+        got = with_log("slack-C09_1.2", "chat", 0.2, opened, deny=before)
+        expect("coding-tools-reads-no-chat-session", got[0] == ALREADY_DONE
+               and "newer run" not in got[1], got)
+        # a day's work makes a long log, and its tool list is at the top
+        p = coding_log("PROD-9", "long", 1, opened)
+        _put(p, _read(p) + ("x" * 999 + "\n") * 17000)
+        got = coding_row(deny=before)
+        os.unlink(p)
+        expect("coding-tools-reads-a-long-log-from-its-top", got[0] == BLOCKED
+               and "MergePullRequest" in got[1], got)
+        # a review or planning session holds no tracker tool, and a run that died as it
+        # started has no list: passed over, and said
+        two = [coding_log("PROD-11", "review", 1, ["Read", "Grep"]),
+               coding_log("PROD-12", "died", 0.5)]
+        got = coding_row()
+        expect("coding-tools-passes-over-a-run-with-no-tracker-tool-and-says-so",
+               got[0] == ALREADY_DONE and "2 newer run(s)" in got[1], got)
+        # …and with no other list, nothing is known
+        os.unlink(coding_clean)
+        got = coding_row()
+        expect("coding-tools-unknown-with-no-list", got[0] == UNKNOWN
+               and "start one coding ticket" in got[1], got)
+        for p in two:
+            os.unlink(p)
+        # an old list says nothing about the names the tracker uses today
+        got = with_log("PROD-8", "aged", 24 * 6, ["Bash"] + tracker_now)
+        expect("coding-tools-clean-on-a-list-from-this-week", got[0] == ALREADY_DONE, got)
+        got = with_log("PROD-8", "aged", 24 * 8, ["Bash"] + tracker_now)
+        expect("coding-tools-unknown-on-an-old-list", got[0] == UNKNOWN
+               and "not from the last 7 days" in got[1]
+               and "start one coding ticket" in got[1], got)
+        # …nor does one dated after now, by a clock that was wrong
+        got = with_log("PROD-8", "ahead", -48, ["Bash"] + tracker_now)
+        expect("coding-tools-unknown-on-a-list-dated-after-now", got[0] == UNKNOWN
+               and "not from the last 7 days" in got[1], got)
+        got = with_log("PROD-8", "aged", 24 * 8, opened, deny=before)
+        expect("coding-tools-names-a-merge-tool-in-an-old-list-too", got[0] == BLOCKED
+               and "MergePullRequest" in got[1], got)
+        coding_clean = coding_log("PROD-8", "clean", 2, ["Bash", "Read"] + tracker_now)
+        # a list it could not read is never passed over for an older, clean one
+        if os.geteuid() != 0:
+            shut = coding_log("PROD-9", "shut", 1, opened)
+            os.chmod(shut, 0)
+            got = coding_row()
+            expect("coding-tools-unknown-on-an-unreadable-log", got[0] == UNKNOWN
+                   and "could not be read (unreadable)" in got[1], got)
+            os.unlink(shut)
+        judge = globals().get("check_coding_tools") or (
+            lambda us, env, ct: _row("coding-tools", "NO SUCH ROW", ""))
+        for label, ct_in in (("not-measured", None), ("no-logs-folder", {"error": "missing"})):
+            r = judge({}, {}, ct_in)
+            expect("coding-tools-unknown:" + label, r["outcome"] == UNKNOWN
+                   and "could not be read" in _row_text(r), r)
+        # sessions that read their settings from another folder: this file's rules say nothing
+        # about them, so a tool in the list is never called denied, nor its rule broken
+        held = {"startedAt": "2026-12-24T10:00:00.000Z", "start": 2000.0, "days": 0.1,
+                "passed": 0, "monitor": False, "tracker": ["mcp__linear__MergePullRequest"]}
+        us = {"deny": list(kit988), "changed": 1000.0}
+        got = [judge(us, {"names": names}, held)["outcome"]
+               for names in ([], ["CLAUDE_CONFIG_DIR"])]
+        expect("coding-tools-reads-no-rule-from-a-file-sessions-do-not-load",
+               got == [FAILED, BLOCKED], got)
+        expect("coding-tools-is-a-check", "coding-tools" in CHECKS, CHECKS)
 
         # -- KIT-344, KIT-354: the session-feedback tool and the timers, through the real
         # probe. The newest chat session still holds two of them: the row names both, and
@@ -7457,6 +7894,25 @@ def _selftest_body():
                "send it again." in flat_ops
            and "second mention could pay for the same work twice" in flat_ops,
            flat_ops.count("send it again"))
+    # KIT-988: piece 5 and the page name each rule on the tracker's tools, say which tools no
+    # rule can take, and send the owner to the row that sees the next new name.
+    _rc, piece_5 = _capture(_compose_piece_5, conf)
+    step_4 = _between(ops_doc, "\n### Step 4", "\n### ")
+    for where, text in (("piece-5", piece_5), ("the-page", step_4)):
+        flat_text = " ".join(text.replace("`", "").split())
+        expect("kit988-%s-names-each-tracker-rule" % where,
+               all(r in flat_text for r in kit988[:-1] + kit212_writes), flat_text[-1500:])
+        expect("kit988-%s-says-what-stays-and-what-sees-the-next-name" % where, all(
+            t in flat_text for t in ("Monitor", "PostComment", "ResolveComment",
+                                     "coding-tools", "not measured")), flat_text[-1500:])
+    renamed_doc = _between(ops_doc, "\n### Already on before the tracker renamed its tools? "
+                                    "(KIT-988)", "\n### ")
+    me = "python3 scripts/pipeline_chat_lane_setup.py "
+    steps = [renamed_doc.find(s) for s in (
+        "git pull", me + "verify\n", me + "merge\n", me + "merge --apply\n",
+        me + "card CK-C5\n")] + [renamed_doc.rfind(me + "verify\n")]
+    expect("kit988-the-page-gives-the-exact-commands-in-order",
+           all(s >= 0 for s in steps) and steps == sorted(set(steps)), steps)
     already = _between(ops_doc, "\n### Already on? Add `groups:read`", "\n## ")
     at = [already.find(s) for s in ("1. Pull this checkout.",
                                     "python3 scripts/pipeline_chat_lane_setup.py card CK-C7",
@@ -8164,6 +8620,10 @@ def _selftest_kit197(expect, conf):
             expect("card-c3-says:" + needle, needle in flat3, needle)
         expect("card-c3-tests-calls-not-the-listing",
                "list the name of every tool" not in flat3, flat3[:300])
+        # KIT-988: piece 5 denies Monitor, so a Monitor that runs anything is a failure now.
+        expect("kit988-card-c3-expects-monitor-to-be-gone",
+               "Monitor with echo RAN" not in flat3 and "through Bash and Monitor" not in flat3
+               and "KIT-988" in flat3 and "Monitor" in CARDS["CK-C3"]["not"], flat3[-1500:])
         do3 = "\n".join(CARDS["CK-C3"]["do"])
         expect("card-c3-reads-no-credential-file",
                not re.search(r"\.stage-e/env|DISPATCHER_ENV_FILE|DISPATCHER_CONFIG|\.env\b"
@@ -8698,6 +9158,64 @@ def _selftest_kit197(expect, conf):
             expect("kit344-upgrade-merge-asks-the-idle-restart",
                    "keeps the tools it started with" in out and "CK-C5" in out, out[-900:])
     group("upgrade-kit-344", upgrade_reach_denies)
+
+    # -- KIT-988: a lane that was on before the tracker renamed its tools. Its settings carry
+    # every composed rule but the eight new ones: verify names them, a dry run changes
+    # nothing, and merge --apply adds exactly those eight, keeps every other key, keeps a
+    # copy of the file as it was, and reads the rules back. -------------------------------
+    def upgrade_current_names():
+        with tempfile.TemporaryDirectory() as tmp:
+            home = os.path.join(tmp, "role-home")
+            os.makedirs(home)
+            cfg_path = os.path.join(tmp, "dispatcher", "config.json")
+            env_path = os.path.join(tmp, "dispatcher", ".env")
+            spath = os.path.join(home, ".claude", "settings.json")
+            c = dict(minimal, DISPATCHER_CONFIG=cfg_path, DISPATCHER_ENV_FILE=env_path)
+            done = _fenced_fixture()
+            done["slackAllowedTools"] = owner_grant([REPO_ONE, REPO_TWO])
+            _put(cfg_path, json.dumps(done, indent=2) + "\n")
+            _put(env_path, "A=1\n")
+            new = ["mcp__*__MergePullRequest", "mcp__*__EnablePullRequestAutoMerge",
+                   "mcp__*__SubmitPullRequestReview", "mcp__*__UpdatePullRequest",
+                   "mcp__*__EditPullRequestComment", "mcp__*__DeletePullRequestComment",
+                   "mcp__*__UpdatePullRequestReviewFinding", "Monitor"]
+            before = [r for r in user_deny_patterns(c) if r not in new]
+            old = json.dumps({"permissions": {"deny": before}, "model": "kept"}, indent=2) + "\n"
+            _put(spath, old)
+            facts, _w = probe_facts(_RoleMachine(home, _pf_answers()), c)
+            us = check_user_settings(c, facts["userSettings"], facts["env"])
+            expect("kit988-upgrade-user-settings-names-the-eight", us["outcome"] == BLOCKED
+                   and all("missing: " + r in us["lines"] for r in new)
+                   and "merge --apply" in _row_text(us), us)
+            rc, out = _capture(cmd_merge, c, _RoleMachine(home, _pf_answers()), _FakeSudo(),
+                               False)
+            expect("kit988-upgrade-dry-run-shows-the-eight-and-writes-nothing",
+                   rc == EX_BLOCKED and all(r in out for r in new) and _read(spath) == old,
+                   (rc, out[-600:]))
+            rc, out = _capture(cmd_merge, c, _RoleMachine(home, _pf_answers()), _FakeSudo(),
+                               True)
+            after = json.loads(_read(spath))
+            expect("kit988-upgrade-merge-adds-exactly-the-eight", rc == EX_OK
+                   and after["permissions"]["deny"] == before + new
+                   and after.get("model") == "kept", (rc, after, out[-400:]))
+            bdir = os.path.join(home, ".stage-e", "backups")
+            kept = [os.path.join(bdir, n) for n in
+                    (os.listdir(bdir) if os.path.isdir(bdir) else [])]
+            expect("kit988-upgrade-keeps-a-copy-of-the-file-as-it-was",
+                   [(_read(p), os.stat(p).st_mode & 0o777) for p in kept] == [(old, 0o600)],
+                   kept)
+            expect("kit988-upgrade-reads-the-rules-back",
+                   bool(re.search(r"user-settings\s+ALREADY-DONE", out))
+                   and "mcp__*__MergePullRequest" in after["permissions"]["deny"], out[-900:])
+            expect("kit988-upgrade-names-a-proof-that-works-with-the-chat-lane-off",
+                   "start one coding ticket" in " ".join(out.split()) and "CK-C5" in out,
+                   out[-900:])
+            rc, out = _capture(cmd_merge, c, _RoleMachine(home, _pf_answers()), _FakeSudo(),
+                               True)
+            expect("kit988-merge-again-writes-nothing", rc == EX_OK and "CK-C5" not in out
+                   and "Nothing to write" in out and len(kept) == 1
+                   and len(os.listdir(bdir)) == 1, (rc, kept, out[-400:]))
+    group("upgrade-kit-988", upgrade_current_names)
 
     # -- env-names: the REAL role-account shell ---------------------------------------
     def env_names():
