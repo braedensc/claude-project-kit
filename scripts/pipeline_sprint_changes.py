@@ -333,7 +333,8 @@ def apply_yes(path, queue_path, key, value, date, now, dry=False, who="terminal"
 # --------------------------------------------------------------------------- #
 # Command line
 # --------------------------------------------------------------------------- #
-def main(argv=None):
+def main(argv=None, now=None):
+    """`now` is the clock `apply` judges a proposal's age by. None, the command line's case, is the real one."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--selftest", action="store_true")
     sub = ap.add_subparsers(dest="command")
@@ -361,7 +362,7 @@ def main(argv=None):
         return 0
     if args.command == "apply":
         state, words = apply_yes(os.path.expanduser(args.changes), os.path.expanduser(args.queue_config), args.key,
-                                 args.value, args.date, datetime.datetime.now(datetime.timezone.utc), dry=not args.yes)
+                                 args.value, args.date, now or datetime.datetime.now(datetime.timezone.utc), dry=not args.yes)
         print(words)
         return 0 if state in ("applied", "dry", "already") else 1
     ap.print_help()
@@ -607,7 +608,8 @@ def _selftest():
               ("unusable", 40, [None, None]))
         os.unlink(qpath)
         os.rename(qpath + ".real", qpath)
-        # the command line
+        # the command line. main() is given this selftest's clock: on the real one the proposal above passes
+        # LIFETIME_DAYS, and every `apply` below is refused as too old from ten days after the fixture's date.
         import contextlib
         import io
         for argv, want in ((["show", "--changes", cpath], 0),
@@ -615,14 +617,20 @@ def _selftest():
                            (["apply", "--changes", cpath, "--queue-config", qpath, "planned_load", "31", "2026-11-10"], 1)):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                code = main(argv)
+                code = main(argv, now=now)
             check("command line %s exits %d" % (argv[0], want), code, want)
             if argv[0] == "apply" and want == 0:
                 check("…and without --yes it shows the change and makes none", ("planned_load: 40 -> 30" in out.getvalue(),
                                                                                   read_order(qpath)[0]["planned_load"]), (True, 40))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            main(["apply", "--changes", cpath, "--queue-config", qpath, "planned_load", "30", "2026-11-10", "--yes"])
+            code = main(["apply", "--changes", cpath, "--queue-config", qpath, "planned_load", "30", "2026-11-10", "--yes"],
+                        now=now + datetime.timedelta(days=LIFETIME_DAYS))
+        check("…and a proposal past its lifetime is refused there too, with --yes",
+              (code, "days old" in out.getvalue(), read_order(qpath)[0]["planned_load"]), (1, True, 40))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["apply", "--changes", cpath, "--queue-config", qpath, "planned_load", "30", "2026-11-10", "--yes"], now=now)
         check("…and with --yes it makes it", read_order(qpath)[0]["planned_load"], 30)
         # the section in the document
         check("the document says plainly when nothing is proposed", section_lines(new_doc("2026-11-10", now, []), None),

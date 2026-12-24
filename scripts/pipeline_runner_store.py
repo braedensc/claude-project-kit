@@ -147,11 +147,13 @@ LIMIT_REASONS = ("limit:time", "limit:memory", "limit:disk")
 STARTED_FOR = ("request", "interrupted", "session-gone")
 RUNNERS_OWN = ("interrupted", "session-gone")
 AUTO_RESUME = ("pending", "started", "refused")
-# How a run was let start: the owner's move or creation, a plan he approved in Slack or the
-# validator in his place (each as the queue's own judge names it, KIT-645), a resume of a run of
+# How a run was let start: the owner's move or creation, a plan he approved in Slack, the
+# validator in his place, or his own yes in Slack to start that one ticket (KIT-961, the bridge's
+# record of the message), each as the queue's own judge names it (KIT-645); a resume of a run of
 # the same session, a fresh session in the workspace of a run whose session was gone, or the
 # approval its ticket's code run recorded (KIT-644: a review follows the coding it judges).
-APPROVALS = ("move", "creation", "slack", "validator")
+SLACK_START = "slack-start"
+APPROVALS = ("move", "creation", "slack", "validator", SLACK_START)
 HOW = APPROVALS + ("resumed-run", "fresh-session", "code-run")
 FOLLOWS = ("resumed-run", "fresh-session")              # a run that carries on another run
 
@@ -480,6 +482,13 @@ def new_request_id():
     return "rq-" + uuid.uuid4().hex
 
 
+class RefusedBeforeWrite(ValueError):
+    """`ask` refused the request before it wrote anything (KIT-962): its shape, or the store's walls.
+    The request is known not to exist, so a caller may record it as dropped. A plain ValueError
+    from `ask` (an id asked already) or a StoreError from the write itself is not this: the
+    request may exist."""
+
+
 def ask(store, caller, action, kind, project, ticket, run=None, text=None, now=None,
         request_id=None, tier=None):
     """Write one request, and return its id. ValueError, in words, when it is not one this caller
@@ -495,11 +504,11 @@ def ask(store, caller, action, kind, project, ticket, run=None, text=None, now=N
         doc["tier"] = tier
     bad = request_problems(doc)
     if bad:
-        raise ValueError(bad[0])
+        raise RefusedBeforeWrite(bad[0])
     folder = os.path.join(store, "requests")
     bad = walls(store) or walls(folder)
     if bad:
-        raise ValueError(bad[0])
+        raise RefusedBeforeWrite(bad[0])
     if any(os.path.lexists(os.path.join(store, f, rid + ".json")) for f in ("requests", "taken")):
         raise ValueError("a request with this id was asked already")
     write_json(os.path.join(folder, rid + ".json"), doc, ensure_ascii=False)
@@ -1006,6 +1015,26 @@ def _selftest():  # noqa: C901  (one battery, read top to bottom)
         expect("ask refuses %s" % name, refused(fn), want)
     expect("no refused ask wrote a request", len(pending(store)), 1)
 
+    # KIT-962: which refusals are known to have written nothing.
+    def kind_of(fn):
+        try:
+            fn()
+        except RefusedBeforeWrite:
+            return "before-write"
+        except ValueError:
+            return "plain"
+        return "none"
+    expect("a shape refusal and a wall refusal are refused before writing",
+           (kind_of(lambda: ask(store, "queue", "stop", "code", "app", "ENG-1")),
+            kind_of(lambda: ask(os.path.join(git_tree, "s"), "queue", "start", "code", "app",
+                                "ENG-1"))), ("before-write", "before-write"))
+    _seen = new_request_id()
+    ask(store, "acceptance", "start", "acceptance", "app", "ENG-2", text="facts", request_id=_seen)
+    expect("an id asked already is NOT refused before writing: that request exists",
+           kind_of(lambda: ask(store, "acceptance", "start", "acceptance", "app", "ENG-2",
+                               request_id=_seen)), "plain")
+    withdraw(store, _seen)
+
     # KIT-708: a request its caller names first, and one it takes back while it waits.
     named = new_request_id()
     expect("a new request id is one", bool(REQUEST_RE.match(named)), True)
@@ -1201,7 +1230,7 @@ def _selftest():  # noqa: C901  (one battery, read top to bottom)
     os.chmod(os.path.join(store, "runs"), 0o700)
 
     # ---- KIT-645: how a start was approved, as the queue's judge names it ----- #
-    for how in ("slack", "validator"):
+    for how in ("slack", "validator", SLACK_START):
         expect("a start the queue's judge let through by %s is a record" % how,
                run_problems(dict(rec, how=how)), [])
     expect("…and a start that names no approval is not one",

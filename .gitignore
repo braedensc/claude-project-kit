@@ -105,3 +105,7 @@ watcher.conf
 # The acceptance installer's filled-in settings: same reasoning as stage-e.conf. acceptance.conf.example is the
 # committed one.
 acceptance.conf
+
+# The dispatcher removal's filled-in settings: same reasoning as stage-e.conf. dispatcher-removal.conf.example is
+# the committed one.
+dispatcher-removal.conf

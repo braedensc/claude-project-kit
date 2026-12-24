@@ -86,8 +86,9 @@ Before it starts anything, it checks the request against the tracker:
 
 - **A code start** is judged by the queue's own reader and judge, called as they are (KIT-645). It
   starts only a ticket the judge admits with a named approver: the owner's move, his creation where
-  the judge counts one, his approval of a plan in Slack, or the validator in his place while its
-  pieces switch is on. One rule, for the queue and the runner.
+  the judge counts one, his approval of a plan in Slack, the validator in his place while its
+  pieces switch is on, or his own yes in Slack to start that one ticket (KIT-961, `slack-start`).
+  One rule, for the queue and the runner. One yes in Slack starts one run at most.
 - **Any other start** needs the owner's own move into an approved state for that kind, in the
   ticket's whole history: the newest move for a plan start, any move for the kinds that follow.
 - **A resume** follows its kind's own rule over the history, with the session writer's moves left
@@ -164,8 +165,11 @@ project's budget for the ticket's effort (KIT-645). A pin the runner cannot read
 Good: a session's tree passes 8 GB. It is stopped, its record says `limit:memory`, and one line is told.
 Not: the same session is told about again on every pass.
 
-The health watch does not page from the incidents file yet. It learns the runner when the first lane
-moves.
+The health watch's `runner-incidents` kind reads a copy of that file, made by the watcher's copier
+(`RUNNER_INCIDENTS` in watcher.conf; the one command sets `RUNNER_INCIDENTS_FILE`). It reaches Slack once
+for each new incident, in the words above. The first pass raises only the incidents still open. A copy that
+could not be made is said, and is never read as no incidents; the runner writes the file at its first
+incident, and the copier tells "not written yet" apart from "could not copy".
 
 ## Each kind of session
 
@@ -545,11 +549,12 @@ The `writer-user` row of `check` compares each with `writer_user_id`. It fails, 
 differs. The bridge's name is compared with the name the key answered with, once the runner has one.
 
 **Removing the previous dispatcher.** Switch to `renew` first, and wait until `check` says the runner
-renewed the key. Then remove the program. Nothing reads its file any more, so the key keeps working. Take
-`runner-writer-key` out of CREDENTIAL_EXPIRIES: that date was for a key a person wrote. The parts list still
-says a writer's key ends on a date set when it is made, which is true of the `file` source. So the one
-command asks for that date on each run, and `dates` lists it as missing: press Enter, since a key that is
-renewed has no date to give.
+renewed the key. Then remove the program. Nothing reads its file any more, so the key keeps working.
+`scripts/pipeline_dispatcher_removal.py` does these steps in this order, then removes the program and its
+host pieces (docs/DISPATCHER-REMOVAL.md). Take `runner-writer-key` out of CREDENTIAL_EXPIRIES: that date was
+for a key a person wrote. The parts list still says a writer's key ends on a date set when it is made, which
+is true of the `file` source. So the one command asks for that date on each run, and `dates` lists it as
+missing: press Enter, since a key that is renewed has no date to give.
 
 Good: `check` says the writer's key is renewed by the runner itself, answered 4 minutes ago, and ends tomorrow at 03:12.
 Not: a person copying the key into `writer-key` each morning. It ends within a day, and nobody is warned before it does.
@@ -621,17 +626,30 @@ To switch a project on, the runner's settings need `session_tools`, `queue_confi
 driver's own `RUNNER_LANE_REPOS` names that project too (KIT-765), and the runner's `fix` and
 `conflict` lanes send its fixes and conflict fixes there (KIT-708).
 
-**Not on this lane yet.**
+**The owner's start in the chat (KIT-961).** On a switched project, `start`, `retry` and `resume`
+in the tech lead chat ask a question of their own. Only a yes from a member in the queue's
+`owner_slack_user_ids` acts, after every check of the sender a yes gets. Anyone else's yes is
+refused in words. The design is `docs/adr/2026-11-24-the-owners-yes-in-slack-starts-a-piece-on-our-own-runner.md`.
 
-- **The tech lead's own start.** On a switched project, the tech lead refuses `start` and `retry`
-  in Slack, in words, and the queue lets go of a piece the plan's limit stopped. The runner starts
-  a ticket only on its approver's move. The runner's own way to start, retry and resume a piece
-  must land before any real project's coding lane is switched on, or the owner loses `start` there.
+1. **The yes is recorded, not sent.** The bridge writes it to its own record, `slack_starts`, with
+   the message's workspace, channel and ts. Nothing is written to Linear.
+2. **A start goes the queue's way.** The queue's reader reads the record. The pool admits the ticket
+   on it, `via` `slack-start`. The queue then starts it as it starts a move into Todo: inside the
+   working window, a free lane and the day's points, with the runaway stops and the ledger row.
+3. **A resume goes the same way.** `retry` and `resume` ask for the ticket's newest stopped code run.
+   The queue's own pass asks the runner to resume it, inside the window, with a ledger row.
+4. **The runner judges it** with the same judge, and refuses a second start on one yes.
+5. **The answer is said where you said yes**, and so is a hold the queue puts on the ticket.
 
-Good: the owner moves ENG-12 into Todo on a switched project. The queue asks the runner, ENG-12
-moves to In Progress as the session writer, and the session's comments come through its own tools.
-Not: the owner types `start ENG-12` in Slack on a switched project. The tech lead says to move it
-into Todo instead, and nothing is handed to the old dispatcher.
+What stays as it was: the queue still lets go of a piece the plan's limit stopped; type
+`resume <ticket>` for it. A review of a run started this way is refused, as one of a plan you
+approved in Slack is.
+
+Good: you type `start ENG-12` in the tech lead chat on a switched project and reply `yes`. The
+reply says it starts once the queue has room. The next queue pass asks the runner, and you hear
+*Our own runner started ENG-12 on your yes.*
+Not: *Only the owner's yes starts work on our own runner.* The yes came from a member the queue's
+settings do not name. Check `owner_slack_user_ids` in the queue's settings.
 
 ## The planning lane
 
@@ -868,7 +886,8 @@ review, the idea to plan, or the piece to check.
    at a commit with main's session kinds; `delivery.json` on main passing the kit's validator; the
    project's `docs/SESSION-BRIEF.md` naming the ticket tools; now inside the working window; the lane
    off; the settings with it on taken by the runner's own loader; no other approved ticket waiting; and
-   the ticket ready.
+   the ticket ready. A lane's own proof adds rows that say, before you wait, that the proof can start
+   (below). Each reads from its owner's own reader, and an unreadable one is UNKNOWN.
 2. **Show and ask.** It says what it will switch, then waits for you to type `yes`.
 3. **Switch on.** It sets `lanes.<lane>` for that one project, as the role account, and waits until the
    runner says so in its store.
@@ -880,6 +899,41 @@ review, the idea to plan, or the piece to check.
    the lane's proof asks. The approval's time is checked against the ticket's state history itself, so
    an approval dated by an earlier change in the same history entry disagrees (KIT-934). Then one result
    block to post on the proof's ticket, with what did not work.
+
+### What each lane's own rows check
+
+A proof that cannot start used to read Ready, and you waited out the whole time limit. These rows
+close that. Each is MISSING with what to do, UNKNOWN when it cannot be read, and is only listed for
+its own lane.
+
+| Lane | Row | It says Ready only when |
+| --- | --- | --- |
+| review | `review start` | The review poller would take the pull request on its next pass: Stage E has no record of it, or a re-review request waits and the head has moved off the head it was written at. Read by the poller's own `load_seen` and `due_rereviews`. |
+| fix | `fix findings` | Stage E's review of the pull request's current head has a finding at or above the bounce threshold, is not a decline, and bounces are left. Read by the bounce driver's own ledger, outcome record, freshness rule and `delivery.json` reader. |
+| plan | (after the run) | The plan poller's own record of the run's request shows the executor ran over the plan the run left, and filed it. The lane stays watched for 20 minutes after the switch off, since the poller collects on its own pass. A plan the executor never read is FAILED, not PASSED. The tree is still compared by hand. |
+| acceptance | `acc config`, `acc browser`, `acc look` | The acceptance installer's own `verify` rows `config`, `browser`, `profile` and `mcp-config` are ALREADY-DONE, and the job's own loader takes its config and the look tool's base config. |
+| acceptance | `acc on` | `delivery.json` has an `acceptance` block, and the job's config has an entry for the repository on this project's runner lane. |
+| acceptance | `acc start` | The job's own start rule (`decide_plan`, run over facts the job's own `gather_facts` reads) says start for the piece's plan: approved by you in the bridge, every other piece Done, this piece's pull request open, its required checks green, Stage E's review at that head with nothing at the threshold, and not checked at that head already. |
+
+The acceptance rows run the installer's `verify` (read only, it uses your sudo session), and read the
+tracker with the runner's own key inside the role account. Point `--acceptance-conf` at its conf if it is
+not `acceptance.conf` here. `--plan-state` names the plan poller's state folder (`~/.stage-a/state`).
+
+### A fix proof that hands to a review proof
+
+```bash
+python3 scripts/pipeline_runner_live.py check --lane fix --then review --project <key> --ticket <ID>
+python3 scripts/pipeline_runner_live.py run   --lane fix --then review --project <key> --ticket <ID>
+```
+
+A fix push makes a re-review request, and the old review job could take the new head in the gap before
+you type `run --lane review`. With `--then review` it is one run. When the fix chain is done, the fix
+lane goes off and the review lane goes on in ONE write of the settings. There is never a moment with
+both on, and no gap for the old job. It checks first that a review can start for the new head, and
+the runner says it dropped the fix lane before the review lane's chain is watched. Each lane prints
+its own result block. Every lane is off at the end, after a failure, and after Ctrl-C. `check` adds a
+`then` row: the review lane is off, and the runner's own loader takes the settings with the hand-over.
+`off --lane review` switches the second lane off if the tool is ever cut off.
 
 No key reaches the script, its output or a command line. Each key file is looked at with `stat`. The
 dry run hands the push token to git as a session's git gets it, and the writer key is asked who it is by
