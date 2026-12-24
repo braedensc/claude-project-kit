@@ -231,8 +231,8 @@ drop its own refusal, since nothing under `scripts/` is self-protected. It makes
 attempt visible and dearer, nothing more. The boundaries that hold are the role account's
 mode-600 files, reached only through `sudo -u`, and the sandbox's deny-read of that home.
 
-**A ninth, unmeasured: the install guard.** It blocks a Bash command that installs or
-fetches a package in a form no lockfile pins: adding, updating or re-resolving (`npm
+**A ninth, unmeasured: the install guard.** It blocks a shell command, whichever tool
+carries it, that installs or fetches a package in a form no lockfile pins: adding, updating or re-resolving (`npm
 install`, `npm update`, `pip install`, `brew install`) and fetch-and-run (`npx` of a tool
 the project does not have, `uvx`, `pnpm dlx`). The lockfile-faithful installs stay
 allowed (`npm ci` and each tool's frozen form). An install runs other people's code as

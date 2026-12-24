@@ -2154,8 +2154,9 @@ def _marker_scrub_block(cmd):
 # Reads the RAW command through the shell lexer, so a grep pattern, a commit message or
 # an echo that only NAMES an install is one word of another command, never a command of
 # its own. Wrappers (`sudo`, `env`, `xargs`), `sh -c`, `$(…)`, `python -m pip` and
-# `corepack <tool>` are followed. The directory an `npx` runs in is the payload's `cwd`
-# moved by each literal `cd` on the line.
+# `corepack <tool>` are followed. The directory an `npx` runs in is the folder the call
+# says its shell starts in (the app's terminal has a `cwd` of its own), else the payload's
+# `cwd`, moved by each literal `cd` on the line.
 #
 # `--help` or `-h` allows a command only among the tool's own options, before the first
 # word that is not an option: `npm install --help` prints help and runs nothing. After
@@ -4801,9 +4802,10 @@ def _dispatch(data) -> None:
             )
 
         # Install guard: a session installs only what a lockfile already pins (see
-        # INSTALL_HELP). Reads the RAW command through the shell lexer.
+        # INSTALL_HELP). Reads the RAW command through the shell lexer, in the folder the
+        # call says its shell starts in.
         if INSTALL_GUARD_ON:
-            _install = _install_block(cmd, data.get("cwd"))
+            _install = _install_block(cmd, cmd_dir or data.get("cwd"))
             if _install:
                 block(_install)
 

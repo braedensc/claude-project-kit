@@ -44,8 +44,9 @@ gated step in two moves. `npm ci` fails instead. The same holds for `pnpm instal
 ## How `npx` is judged
 
 `npx <tool>` is allowed when a `node_modules` at or above the command's directory holds the
-tool, or the project's own `package.json` declares it. The directory is the payload's `cwd`,
-moved by each literal `cd` on the line. A directory the hook cannot read (a variable, a
+tool, or the project's own `package.json` declares it. The directory is the folder the call
+says its shell starts in (the desktop app's terminal has a `cwd` of its own), else the
+payload's `cwd`, moved by each literal `cd` on the line. A directory the hook cannot read (a variable, a
 substitution, no `cwd` at all) fails closed, and the block names `npx --no <tool>`, which
 never downloads. A name with a version (`tool@4`) always asks the registry, so it is blocked.
 So is `owner/repo`, which npm reads as a GitHub repository, whatever folder of that name is
