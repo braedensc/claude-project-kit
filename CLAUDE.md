@@ -41,7 +41,9 @@ ask a user who is not there — comment on the ticket and ask for the blocked la
 
 The PreToolUse hook (`.claude/hooks/pre-tool-use.py`) **blocks** these in real time;
 the model cannot skip the hook. A block is the system working — **branch/fix and retry,
-never work around it.** Full reference: `.claude/hooks/README.md`.
+never work around it.** Full reference: `.claude/hooks/README.md`. Where a rule below says
+Bash, it means any call that carries a shell command: Monitor, the desktop app's terminal
+and a tool the hook has never heard of are read the same way (KIT-984).
 
 One honest qualification, measured 2026-08-26 and extended 2026-09-20 (`npm run
 test:bypass`, docs/SECURITY.md § *What the pattern guards actually carry*): the **Bash**
@@ -93,10 +95,14 @@ it anyway. If a guard is in your way, say so and stop — never respell the comm
   auto-merge. The same merge sent straight to the API is blocked too (KIT-897): a write
   to `/pulls/<n>/merge` by `gh api`, `curl` or `wget`, and the GraphQL
   `mergePullRequest`, `enablePullRequestAutoMerge` and `enqueuePullRequest` mutations.
+  So is a connected tool that merges or turns on auto-merge, whatever it is called
+  (KIT-984): Linear's `MergePullRequest`, GitHub's `merge_pull_request`, the app's
+  `set_auto_merge` (turning it *off* is fine).
   Reading a PR, its checks and its merge state stays allowed. (Even *mentioning*
   `gh pr merge` in a shell command — e.g. a grep pattern — trips it; that's expected.)
 - **Self-approval guard** — **you cannot approve a PR** (`gh pr review --approve`/`-a`,
-  the bare `gh pr review`, or an `event: APPROVE` write via `gh api`/GraphQL/`curl`).
+  the bare `gh pr review`, an `event: APPROVE` write via `gh api`/GraphQL/`curl`, or a
+  connected review tool that approves or does not say what it decides, KIT-984).
   An approval claims that someone *else* read the code; supplying your own makes that
   claim false. **Print the command for the human** instead. `--comment` and
   `--request-changes` reviews, review reads, and `--add-reviewer` stay allowed. (Same
@@ -104,13 +110,14 @@ it anyway. If a guard is in your way, say so and stop — never respell the comm
 - **Protected-label guard** — **you cannot apply or remove `hooks-change`, `agent:*`,
   `blocked:*` or `provenance:*`** (contract §6). Blocked in every `gh` spelling that
   writes them: `pr`/`issue edit --add-label`/`--remove-label`, `pr`/`issue create
-  --label`/`-l`, and `gh api` writes to `/issues/<n>/labels`. **Print the command for
-  the human to run instead** — same flow as a self-protected file. `hooks-change` is
-  what turns the *Hooks change guard* CI job green, so labelling your own PR is
-  acknowledging your own change; that acknowledgement is the human's to give, for the
-  same reason a merge is. Reading/listing labels is fine, as is any unrelated label
-  (`bug`) and `gh label create` (defining a label is setup). CI checks **who** applied
-  it, so borrowing another spelling does not help.
+  --label`/`-l`, and `gh api` writes to `/issues/<n>/labels`. A connected tool that sets one
+  on a pull request is blocked too, and so is a label it gives only by ID: name the label
+  (KIT-984). **Print the command for the human to run instead** — same flow as a
+  self-protected file. `hooks-change` is what turns the *Hooks change guard* CI job green,
+  so labelling your own PR is acknowledging your own change; that acknowledgement is the
+  human's to give, for the same reason a merge is. Reading/listing labels is fine, as is
+  any unrelated label (`bug`) and `gh label create` (defining a label is setup). CI checks
+  **who** applied it, so borrowing another spelling does not help.
 - **Self-protection** — **you cannot edit the hook scripts (`pre-tool-use.py`,
   `audit.py`, `stop-pr-check.py`, `session-start.py`, `session-end.py`),
   `.claude/settings.json`, or `.claude/settings.local.json`.** Edit/Write and Bash
