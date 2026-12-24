@@ -192,8 +192,8 @@ the merge. Ask again in a new thread.
 The tracker renamed its tools. It now has `MergePullRequest`, `EnablePullRequestAutoMerge`
 and `SubmitPullRequestReview`, which can approve. Four more change a pull request or its
 review. A deny rule holds a tool's exact name, so piece 5's six older rules match none of
-them. Piece 5 now has eight more rules: one for each of the seven, and one for `Monitor`,
-which runs a shell command.
+them. Piece 5 now has fourteen more rules. Seven hold the current names, and six the old
+names on a server spelled any way. One takes `Monitor`, which runs a shell command.
 
 **Do this before anyone starts coding work on the dispatcher again.** Until it is done, a
 coding session may be able to merge or approve through the tracker.
@@ -204,7 +204,7 @@ coding session may be able to merge or approve through the tracker.
    git pull --ff-only
    ```
 
-2. Look first. Expect `user-settings` to name the eight missing rules. Expect
+2. Look first. Expect `user-settings` to name the fourteen missing rules. Expect
    `coding-tools` to name each such tool the newest ticket session held, or to say
    `UNKNOWN`. The exit code is 10, or 4 when a row says `UNKNOWN`:
 
@@ -218,7 +218,7 @@ coding session may be able to merge or approve through the tracker.
    python3 scripts/pipeline_chat_lane_setup.py merge
    ```
 
-4. Write it. It adds only those eight rules, keeps a copy of the file first, and reads the
+4. Write it. It adds only those fourteen rules, keeps a copy of the file first, and reads the
    rules back. Good: `user-settings` says `ALREADY-DONE`:
 
    ```sh
@@ -503,7 +503,7 @@ tracker. A deny rule is the only way to take these tools from a chat session, be
 grant cannot hold part of a server (Step 3). On the Claude Code build the dispatcher runs,
 a rule naming one tool takes it out of the session's tool list and leaves the server's
 other tools. That was measured with a stand-in server, with no permission callback and with
-one that allows everything. The tracker has renamed these tools since: the last eight rules
+one that allows everything. The tracker has renamed these tools since: the last fourteen rules
 below hold the current names.
 
 **The next five close the tech lead's own reach (KIT-344, KIT-354).**
@@ -522,7 +522,7 @@ below hold the current names.
 `verify`'s `chat-tools` row checks the newest chat session holds none of the four tools. The
 memory rule is checked as a rule only: no tool list shows a folder.
 
-**The last eight are for the tracker's current names, and for `Monitor` (KIT-988).**
+**The last fourteen are for the tracker's current names, and for `Monitor` (KIT-988).**
 
 | Rule | What it takes away |
 |---|---|
@@ -532,13 +532,16 @@ memory rule is checked as a rule only: no tool list shows a folder.
 | `mcp__*__UpdatePullRequest` | changing one: its labels, reviewers, text or state |
 | `mcp__*__EditPullRequestComment`, `mcp__*__DeletePullRequestComment` | rewriting or removing what a reviewer wrote |
 | `mcp__*__UpdatePullRequestReviewFinding` | setting a review finding aside |
+| `mcp__*__merge_diff`, `mcp__*__submit_diff_review`, `mcp__*__update_diff`, `mcp__*__save_diff_comment`, `mcp__*__resolve_diff_thread`, `mcp__*__delete_diff_comment` | the six old names, on a connection that spells the server another way |
 | `Monitor` | a shell command of its own. On the dispatcher's Claude Code, a hook that matches Bash does not see it |
 
 The `*` stands for the server's name, which differs from one kind of session to another. The
 rest of the name must match exactly, case included.
 
 **No rule takes `PostComment` or `ResolveComment`.** Tickets need them. So a session can
-still comment on a pull request through the tracker.
+still comment on a pull request through the tracker. No rule takes the tracker's automation
+tools either (`CreateAutomation`, `RunAutomation`), and no row judges what an automation is
+told to do.
 
 **`verify`'s `coding-tools` row sees the next rename.** It reads the newest ticket session's
 own tool list. It names each tool that may merge, approve, review or change a pull request

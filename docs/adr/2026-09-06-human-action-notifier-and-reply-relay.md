@@ -872,12 +872,13 @@ name, so a coding session could merge or approve through the tracker. Nothing no
 `chat-tools` reads the newest chat session's list, and since the cutover (KIT-492) no chat
 session starts.
 
-**Decision.** Piece 5 gains eight rules. Seven take the tracker's current tools that merge,
-review or change a pull request, as `mcp__*__<name>`. Claude Code takes a `*` in a deny
-rule's tool name since 2.1.166, so one rule holds however a session spells the server. The
-eighth is `Monitor`. It runs a shell command, which a hook on Bash does not see before Claude
-Code 2.1.314. No part of the pipeline uses it. The old six stay, because nobody has
-measured which names the role account's connection offers.
+**Decision.** Piece 5 gains fourteen rules. Seven take the tracker's current tools that
+merge, review or change a pull request, as `mcp__*__<name>`. Claude Code takes a `*` in a
+deny rule's tool name since 2.1.166, so one rule holds however a session spells the server.
+Six take the old names the same way, because nobody has measured which names the role
+account's connection offers. The six exact rules stay beside them: they need no `*` to work.
+The last is `Monitor`. It runs a shell command, which a hook on Bash does not see before
+Claude Code 2.1.314. No part of the pipeline uses it.
 
 **`verify` gains `coding-tools`.** It reads the start-up list of the newest ticket session
 that held the tracker's tools. It judges each tool by the words in its name, so a later
