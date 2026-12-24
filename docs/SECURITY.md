@@ -239,7 +239,9 @@ allowed (`npm ci` and each tool's frozen form). An install runs other people's c
 the owner's account, and under `bypassPermissions` nothing asked first. The guard reads
 command text through the shell lexer, so it is advisory by construction. These get past
 it: a tool named by a variable (`$PM install x`), an install inside a script or a
-`package.json` script, a value flag the table does not know placed before the subcommand,
+`package.json` script, an install behind a wrapper the lexer's table does not list
+(`flock`, `chrt`, `parallel`) or inside a string another command runs (`env -S`, `watch`,
+`ssh`), a value flag the table does not know placed before the subcommand,
 a tool or a subcommand the table does not list (`pip download`, `go run pkg@version`,
 `deno run <url>`, a system package manager such as `apt-get`), and a lockfile entry
 written by hand and then installed with `npm ci`. It makes the
@@ -371,7 +373,11 @@ These are three ways onto `main`, and different layers stop them.
 
 **Not measured (out of scope, KIT-36 step 1):** the Bash arm of *self-protection*
 (`_SELF_MUTATE_RE`) is built from the same regex scaffold and should be assumed to share
-the weakness; its Edit/Write arm is a `realpath` comparison and does not. The guarantee
+the weakness. Since 24 Dec 2026 a verb on it counts only where the shell lexer finds it as
+the word a command runs, so a read that names a verb passes; a verb behind a wrapper the
+lexer does not follow (`flock`, `parallel`) or inside a string another command runs
+(`env -S`, `watch`, `trap`) gets past, which the old pattern caught by matching anywhere.
+Its Edit/Write arm is a `realpath` comparison and does not. The guarantee
 there was never the regex — it is that any hook change must survive a reviewed PR and
 CI, which re-runs both batteries against the committed hook.
 

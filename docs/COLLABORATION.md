@@ -435,7 +435,8 @@ Stop hook between them:
    The blocks themselves:
    - **Protects itself**: blocks Edit/Write (and Bash mutations — redirects, `sed -i`,
      `cp`/`mv`/`rm`, `chmod`/`chown`/`awk`, `git checkout/restore/reset/clean/stash/
-     apply/rm/mv`, any interpreter invocation naming a protected path) of the hook
+     apply/rm/mv`, any interpreter invocation naming a protected path; a verb counts
+     where the line runs it, so a `grep` for `install` over a hook is a read) of the hook
      scripts, every file a hook command in the settings names (KIT-603: a project's own
      hooks run outside the sandbox too), `settings.json`, **and `settings.local.json`**
      (local settings override
@@ -584,7 +585,8 @@ Stop hook between them:
      owner's decision, like a merge: the block says to print the command for the
      owner. A grep, an echo or a commit message that only names an install passes.
      Advisory: a tool named by a variable, an install inside a script, a tool the
-     hook's table does not list, and a lockfile entry written by hand get through.
+     hook's table does not list, an install behind a wrapper the hook does not follow
+     (`flock`, `env -S`), and a lockfile entry written by hand get through.
      What holds is review of the lockfile diff,
      CI's own clean install, `ignore-scripts` and the sandbox's network allowlist.
    - **Pipeline guards** (`docs/PIPELINE-CONTRACT.md`) — six more blocks that exist
