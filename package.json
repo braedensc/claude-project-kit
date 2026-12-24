@@ -161,8 +161,8 @@
     "prepare": "husky && (python3 scripts/pin_hooks_path.py || echo 'WARNING: could not pin core.hooksPath; a worktree made later may run no pre-commit hook (KIT-420)' >&2)"
   },
   "devDependencies": {
-    "@secretlint/secretlint-rule-preset-recommend": "^13.0.2",
+    "@secretlint/secretlint-rule-preset-recommend": "^13.1.0",
     "husky": "^9.1.7",
-    "secretlint": "^13.0.2"
+    "secretlint": "^13.1.0"
   }
 }
