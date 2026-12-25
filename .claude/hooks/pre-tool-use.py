@@ -2325,7 +2325,8 @@ def _marker_scrub_block(cmd):
 #             --frozen-lockfile`, `yarn install --immutable`, `bun install
 #             --frozen-lockfile`, `uv sync --locked`, `poetry install`, `pip install
 #             --require-hashes -r <file>`; and running a tool the project already has
-#             (`npx <tool>` found in a node_modules at or above the directory).
+#             (`npx <tool>` whose command link is in a node_modules/.bin at or above the
+#             directory, or whose package npm's local prefix holds: see _project_has_tool).
 #   blocked   adding, updating or re-resolving (`npm install [pkg]`, `npm update`,
 #             `npm audit fix`, `pip install`, `uv add`, `brew install`, …) and
 #             fetch-and-run (`npx <not installed>`, `pnpm dlx`, `uvx`, `pipx run`, …).
@@ -2548,9 +2549,15 @@ def _own_help(words):
 
 
 def _project_has_tool(name, here):
-    """True when `name` is a local file, or a tool a node_modules at or above `here`
-    already holds, or a command the project's own package.json declares. False when it
-    is none of those, so running it would fetch it. None when `here` is unknown."""
+    """True when `name` is a local file, or a command link a node_modules at or above
+    `here` already holds, or a package or a command of npm's local prefix. False when it
+    is none of those, so running it would fetch it. None when `here` is unknown.
+
+    npm looks for a command link (node_modules/.bin/<name>) in every folder up to the
+    root. For the package itself, and for the project's own name and `bin`, it looks
+    only in its local prefix: the first folder at or above `here` that holds a
+    package.json or a node_modules. A worktree nested inside the main checkout is its
+    own prefix, so a package only the main checkout has installed is fetched there."""
     if name.startswith((".", "/", "~")):
         return True                           # a path: a local file, nothing is fetched
     if not name or "@" in name.lstrip("@"):
@@ -2560,21 +2567,25 @@ def _project_has_tool(name, here):
         return False                          # owner/repo, a URL, a git spec: npm fetches it
     if not here:
         return None
-    d = here
+    d, prefix = here, None
     while True:
         mods = os.path.join(d, "node_modules")
-        if (os.path.exists(os.path.join(mods, ".bin", name))
-                or os.path.isfile(os.path.join(mods, name, "package.json"))):
-            return True
-        try:
-            with open(os.path.join(d, "package.json"), encoding="utf-8") as fh:
-                own = json.load(fh)
-            bins = own.get("bin") if isinstance(own, dict) else None
-            if isinstance(own, dict) and (name == own.get("name") or (
-                    isinstance(bins, dict) and name in bins)):
+        if os.path.exists(os.path.join(mods, ".bin", name)):
+            return True                       # a command link: looked for in every folder up
+        manifest = os.path.join(d, "package.json")
+        if prefix is None and (os.path.isfile(manifest) or os.path.isdir(mods)):
+            prefix = d                        # npm's local prefix: only this folder's tree counts
+            if os.path.isfile(os.path.join(mods, name, "package.json")):
                 return True
-        except (OSError, ValueError):
-            pass
+            try:
+                with open(manifest, encoding="utf-8") as fh:
+                    own = json.load(fh)
+                bins = own.get("bin") if isinstance(own, dict) else None
+                if isinstance(own, dict) and (name == own.get("name") or (
+                        isinstance(bins, dict) and name in bins)):
+                    return True
+            except (OSError, ValueError):
+                pass
         up = os.path.dirname(d)
         if up == d:
             return False
