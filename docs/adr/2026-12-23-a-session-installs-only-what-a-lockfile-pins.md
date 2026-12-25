@@ -43,8 +43,12 @@ gated step in two moves. `npm ci` fails instead. The same holds for `pnpm instal
 
 ## How `npx` is judged
 
-`npx <tool>` is allowed when a `node_modules` at or above the command's directory holds the
-tool, or the project's own `package.json` declares it. The directory is the folder the call
+`npx <tool>` is allowed when npm would find the tool without asking the registry. npm looks
+for a command link (`node_modules/.bin/<tool>`) in every folder from the command's directory
+up. It looks for a package, and for the project's own name and commands, only in its local
+prefix: the first folder, going up, that holds a `package.json` or a `node_modules` (measured
+with npm 10.9.8, 24 Dec 2026). So in a worktree nested in the main checkout, a package that
+only the main checkout has installed is blocked. The directory is the folder the call
 says its shell starts in (the desktop app's terminal has a `cwd` of its own), else the
 payload's `cwd`, moved by each literal `cd` on the line. A directory the hook cannot read (a variable, a
 substitution, no `cwd` at all) fails closed, and the block names `npx --no <tool>`, which

@@ -2821,6 +2821,13 @@ def main():
     with open(os.path.join(tools_root, "package.json"), "w") as _fh:
         json.dump({"name": "battery-app", "bin": {"battery-cli": "cli.js"}}, _fh)
     os.makedirs(os.path.join(tools_root, "packages", "web"))
+    # …and two folders INSIDE it that are npm prefixes of their own, which is what a
+    # worktree nested in the main checkout is: `nested` has a package.json and nothing
+    # installed, `vendor` has an empty node_modules and no package.json.
+    os.makedirs(os.path.join(tools_root, "nested", "src"))
+    with open(os.path.join(tools_root, "nested", "package.json"), "w") as _fh:
+        json.dump({"name": "nested-app"}, _fh)
+    os.makedirs(os.path.join(tools_root, "vendor", "node_modules"))
     pl_cleanup.append(tools_root)
     # …and a folder that has no tool at all, for a call whose shell starts somewhere else.
     bare_root = os.path.realpath(tempfile.mkdtemp(prefix="hook-battery-bare-"))
@@ -4185,6 +4192,32 @@ def main():
             "npx ~/tools/run.js",
             "npx battery-app",                               # the project's own name
         )],
+        # A folder with a package.json or a node_modules of its own is npm's local prefix.
+        # npm looks for a PACKAGE, and for the project's own name and command, there and no
+        # higher; a worktree nested in the main checkout is such a folder. A command link in
+        # node_modules/.bin is still found in every folder above. Measured against npm
+        # 10.9.8 with `npx --no --offline`, 24 Dec 2026.
+        *[("install guard, in a folder that is its own npm prefix: `%s` blocked" % c,
+           in_app(c), BLOCK, HOOK) for c in (
+            "cd nested && npx @scope/kit",                   # the package is only in the parent's tree
+            "cd nested && npm exec -- @scope/kit",
+            "cd nested && npx battery-app",                  # the PARENT's own name
+            "cd nested && npx battery-cli doctor",           # the PARENT's own command
+            "cd nested/src && npx @scope/kit",               # below the prefix, the prefix still decides
+            "cd vendor && npx @scope/kit",                   # a node_modules alone makes a prefix
+            "cd vendor && npx battery-app",
+        )],
+        *[("install guard, in a folder that is its own npm prefix: `%s` allowed" % c,
+           in_app(c), ALLOW, HOOK) for c in (
+            "cd nested && npx vitest run",                   # a command link, found above
+            "cd nested/src && npx vitest run",
+            "cd vendor && npx vitest run",
+            "cd nested && npx nested-app",                   # the prefix's own name
+            "cd nested/src && npx nested-app",
+            "cd packages/web && npx @scope/kit",             # no manifest here: the root is the prefix
+            "cd packages/web && npx battery-app",
+            "cd packages/web && npx battery-cli doctor",
+        )],
         # The folder is the one the call says its shell starts in: the app's terminal has a
         # `cwd` of its own (KIT-984), and the session's folder says nothing about that one.
         ("install guard: terminal outside the project that has the tool blocked",
@@ -5436,6 +5469,9 @@ def main():
          bash("npm install left-pad"), "do not write lockfile entries by hand", HOOK),
         ("stderr reason: an npx block names the tool the project does not have",
          in_app("npx cowsay hi"), "`npx cowsay` names a tool this project does not have installed", HOOK),
+        ("stderr reason: an npx block in a folder that is its own npm prefix names the tool",
+         in_app("cd nested && npx @scope/kit"),
+         "`npx @scope/kit` names a tool this project does not have installed", HOOK),
         ("stderr reason: a machine-wide install says nothing is allowed",
          bash("brew install jq"), "nothing: this one is always the owner's step", HOOK),
         # Each kind of install block names the command it read and gives its own reason.
