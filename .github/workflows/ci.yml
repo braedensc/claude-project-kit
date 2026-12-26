@@ -35,11 +35,11 @@ jobs:
     # "Job limits and what to do near one".
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Node for the secret scan, and nothing else yet: no npm cache, which the PR's own
       # lockfile would key.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -445,7 +445,7 @@ jobs:
       - name: Weekly-review limits selftest (no self-raised budgets or graders)
         run: python3 scripts/check_weekly_review.py --selftest
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -490,9 +490,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -818,9 +818,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -1098,7 +1098,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Every Kit checks shard succeeded (a skipped or cancelled one is not a pass)
         env:
@@ -1122,18 +1122,18 @@ jobs:
       BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
       # The whole history, so BEFORE is there to compare with.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
       # Kit checks runs every battery on 3.12. These run on the version the Mac has, so a change that
       # breaks only there is caught in its own battery before the merge, not the next morning.
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.9'
 
@@ -1158,7 +1158,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Every sweep shard succeeded (a skipped or cancelled one is not a pass)
         env:
@@ -1173,7 +1173,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: No home paths or real emails in tracked files
         run: python3 scripts/check_provenance.py
