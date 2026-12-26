@@ -145,6 +145,11 @@ FAN_INS = (
      "name": "Kit checks (Python 3.9, the Mac's)", "shards": "matrix:mac-python-shards", "family": "mac"},
 )
 
+# A pull request sweeps only what it changed, so each family needs one scheduled workflow that runs all of
+# it. Without this row, taking the night run away would leave most batteries unswept and nothing red.
+FULL_RUNS = ((".github/workflows/nightly-sweeps.yml", "sweeps"),
+             (".github/workflows/ci-mac-python.yml", "mac"))
+
 
 def shard_names(family, n):
     """The `test:*` names of shard `n` (1-based) of `family`. ValueError for an unknown family or shard."""
@@ -305,6 +310,26 @@ def workflow_problems(workflows, fan_ins=None, families=None):
     return problems
 
 
+def full_run_problems(workflows, full_runs=None, families=None):
+    """[message] for each family with no scheduled workflow that runs every one of its shards whole."""
+    full_runs = FULL_RUNS if full_runs is None else full_runs
+    families = FAMILIES if families is None else families
+    problems = []
+    for path, family in full_runs:
+        lines = [ln for ln in workflows.get(path, "").splitlines() if not ln.lstrip().startswith("#")]
+        body = "\n".join(lines)
+        runs = [ln for ln in lines if "--shard %s/${{ matrix.shard }}" % family in ln]
+        m = re.search(r"^        shard:\s*(\[.*\])\s*$", body, re.M)
+        if not re.search(r"^  schedule:\s*$\n^    - cron: ", body, re.M):
+            problems.append("%s: it has no schedule, so nothing runs all of %s" % (path, family))
+        if not runs or any("--changed-since" in ln for ln in runs):
+            problems.append("%s: it must run `--shard %s/${{ matrix.shard }}` whole, without --changed-since"
+                            % (path, family))
+        if (flow_list(m.group(1)) if m else None) != [str(n + 1) for n in range(len(families[family]))]:
+            problems.append("%s: its matrix does not run every %s shard" % (path, family))
+    return problems
+
+
 def fan_in(needs, expect):
     """[message] unless every job in `expect` is present in `needs` with the result "success", and nothing
     else is needed. A skipped, cancelled, failed or missing job is a failure, never a pass."""
@@ -347,17 +372,16 @@ def cmd_verify(root=ROOT):
     try:
         batteries = package_batteries(root)
         workflows = {}
-        for spec in FAN_INS:
-            if spec["workflow"] not in workflows:
-                with open(os.path.join(root, spec["workflow"]), encoding="utf-8") as fh:
-                    workflows[spec["workflow"]] = fh.read()
+        for path in {spec["workflow"] for spec in FAN_INS} | {path for path, _ in FULL_RUNS}:
+            with open(os.path.join(root, path), encoding="utf-8") as fh:
+                workflows[path] = fh.read()
     except (OSError, ValueError) as e:
         print("COULD NOT CHECK: %s" % e)
         return 2
     if not batteries:
         print("COULD NOT CHECK: package.json has no test:* script")
         return 2
-    problems = list_problems(batteries) + workflow_problems(workflows)
+    problems = list_problems(batteries) + workflow_problems(workflows) + full_run_problems(workflows)
     for p in problems:
         print("FAIL " + p)
     if problems:
@@ -488,6 +512,17 @@ def selftest():
            len(wp(wf.replace("toJSON(needs)", "x", 1))), 1)
     expect("workflow: a missing fan-in job fails", len(wp(wf.replace("  k:\n", "  kk:\n"))) >= 1, True)
     expect("workflow: an unreadable workflow file fails", len(workflow_problems({}, spec, f2)), 2)
+    night = ("on:\n  schedule:\n    - cron: '1 2 * * *'\njobs:\n  n:\n    strategy:\n      matrix:\n"
+             "        shard: [1, 2]\n    steps:\n      - run: c --shard f/${{ matrix.shard }}\n")
+
+    def full(text):
+        return len(full_run_problems({"n.yml": text}, (("n.yml", "f"),), f2))
+    expect("night run: a scheduled run of every shard passes", full(night), 0)
+    expect("night run: no schedule fails", full(night.replace("  schedule:\n    - cron: '1 2 * * *'\n", "  push:\n")), 1)
+    expect("night run: a run of the changed batteries only fails",
+           full(night.replace("shard }}\n", "shard }} --changed-since x\n")), 1)
+    expect("night run: a missing shard fails", full(night.replace("[1, 2]", "[1]")), 1)
+    expect("night run: a workflow that is gone fails", full("") > 0, True)
     if failures:
         print("%d FAILED" % len(failures))
         return 1

@@ -221,6 +221,14 @@ not reproduce the runner; on 13 Nov 2026 a busy hosted runner once took 15.1 s a
 so the limit is twice that worst case.
 The **Temp-leak sweeps** job runs both passes, beside **Kit checks** (KIT-617), each in two shards: `check_temp_leaks.py --shard sweeps/N` runs one shard's share (KIT-945).
 
+**On a push, only the batteries whose own script it changed.** `--changed-since REF` picks them, and a
+battery with a new or changed command. It picks all of them when a sweep tool changed
+(`check_temp_leaks.py`, `scratch_run.py`, `check_ci_shards.py`) or when the change cannot be read. When it
+picks none it says so and passes. **Nightly temp-leak sweeps** (`nightly-sweeps.yml`) runs them all once
+a night, and a leak through a shared module shows there. `check_ci_shards.py --verify` fails when that night
+run loses its schedule, a shard, or runs only changed batteries. Why: in the month before 25 Dec 2026 the
+sweeps went red 17 times, always together with Kit checks and never alone.
+
 **A new selftest needs a `test:*` script in package.json.** The check runs only what
 package.json lists.
 
@@ -242,7 +250,8 @@ fan-in job that keeps the old name (next section).
 | Kit checks (fan-in) | 5 minutes | yes | one job, 14m25s of 15 | under 10 seconds |
 | Kit checks shard 1/3, 2/3, 3/3 | 15 minutes | through the fan-in | | 3.4 to 4.9 minutes (three runs, slowest 4.9) |
 | Temp-leak sweeps (fan-in) | 5 minutes | yes, since 12 Nov 2026 | one job, 15m32s of 20 | under 15 seconds |
-| Temp-leak sweeps shard 1/2, 2/2 | 20 minutes | through the fan-in | | 5.5 minutes (shard 1) and 7.8 to 8.0 minutes (shard 2), three runs |
+| Temp-leak sweeps shard 1/2, 2/2 | 20 minutes | through the fan-in | | the changed batteries only; with all of them 5.5 minutes (shard 1) and 7.8 to 8.0 minutes (shard 2), three runs |
+| Nightly temp-leak sweeps shard 1/2, 2/2 | 20 minutes | no, runs at night | | the same as all of them above |
 | Provenance scan | 10 minutes | yes | under a minute | under a minute |
 | Kit checks (Python 3.9, the Mac's) (fan-in) | 5 minutes | no | one job, 28m31s and 29m38s of 30, then cancelled | under 15 seconds |
 | Kit checks (Python 3.9, the Mac's) shard 1/5 to 5/5 | 20 minutes | no | | 4.3 to 6.7 minutes for shards 1, 3, 4 and 5; 11.1 to 12.9 minutes for shard 2 (test:runner-setup alone is about 9.5 minutes on macOS), three runs |
@@ -272,6 +281,9 @@ or missing shard, and on a shard nobody listed. `check_ci_shards.py --verify` fa
 fan-in loses its name, its `if: always()`, a shard in `needs` or in `--expect`, or when a matrix's
 shard list differs from the lists. A new shard job needs a line in all of those, so it cannot be
 forgotten.
+
+**Which runs are whole.** Kit checks runs every battery on every push. The other two families run whole once
+a night (`nightly-sweeps.yml`, `ci-mac-python.yml`), and on a push only the changed batteries are swept.
 
 **Why the sweeps have their own job (KIT-617).** They ran as the last steps of Kit checks and
 took about 7.5 minutes together (6.5 and 1), which put Kit checks at 12.6 to 14.4 minutes against 15. Now they
@@ -305,14 +317,16 @@ Not that: a limit raised until the cancelling stops.
 ## Which Python each job runs (KIT-653)
 
 Every job and hook on the owner's Mac runs Apple's `/usr/bin/python3`, which is 3.9.6.
-Code that is fine on a newer Python can break there, so one job runs on it.
+Code that is fine on a newer Python can break there, so one job runs on it once a night, and the
+sweeps of a push run its changed batteries on 3.9 before the merge.
 
 | Job | Runner | Python |
 | --- | --- | --- |
 | Kit checks | `ubuntu-24.04` | the runner's own, 3.12 |
-| Temp-leak sweeps | `ubuntu-24.04` | the runner's own, 3.12 |
-| CI on the newest image | `ubuntu-latest` | the newest 3.x |
-| Kit checks (Python 3.9, the Mac's) | `macos-15` | `/usr/bin/python3`, 3.9.x |
+| Temp-leak sweeps (changed batteries) | `ubuntu-24.04` | 3.9, from `setup-python` |
+| Nightly temp-leak sweeps | `ubuntu-24.04` | the runner's own, 3.12 |
+| CI on the newest image (weekly) | `ubuntu-latest` | the newest 3.x |
+| Kit checks (Python 3.9, the Mac's) (nightly) | `macos-15` | `/usr/bin/python3`, 3.9.x |
 | Install proof (a clean Mac) | `macos-15` | `/usr/bin/python3`, 3.9.x |
 | The Mac | the owner's | `/usr/bin/python3`, 3.9.6 |
 
@@ -325,11 +339,13 @@ the scripts Kit checks runs bare over the real tree (runner pin, agent trigger, 
 workflow calls, placeholders, session brief, schemas, delivery config, alert pages, the parts list) and the
 JSON/YAML parse, through `python3 scripts/check_direct_checks.py --run`. That script holds the list.
 Kit checks keeps its own named steps and runs `--verify`, which fails when its direct steps and
-the list differ (`npm run test:direct-checks`). A failure turns the PR red.
+the list differ (`npm run test:direct-checks`).
 
-It is **not a required context**, so a failure turns the PR red without blocking the merge. The
-owner can add it with the same command as Temp-leak sweeps above, using the context name
-`Kit checks (Python 3.9, the Mac's)` (the fan-in job). If a shard nears its limit, add a shard or rebalance
+It runs **once a night on main**, by hand (`gh workflow run ci-mac-python.yml`), and on a pull request
+that changes the workflow itself. It was on every push until 25 Dec 2026: in the month before, 41 of
+its 56 finished runs were red, 24 of them because GitHub had no Mac to give, and it took about 70% of CI's
+machine time. It is **not a required context** and must not become one: a required check that never
+starts on a PR holds that PR forever. If a shard nears its limit, add a shard or rebalance
 the lists in `scripts/check_ci_shards.py`; do not trim batteries.
 
 macOS minutes are free on a public repository. A private copy of the kit is billed for them at
@@ -345,10 +361,10 @@ once, though none had changed anything the broken tests cover (KIT-429). An imag
 a choice made in a PR:
 
 1. Watch **CI on the newest image** (`.github/workflows/ci-newest-image.yml`). It runs the hook
-   battery and every selftest on `ubuntu-latest` and the newest Python, daily and on pushes to
-   main. It is not a required check and never runs on a pull request, so it cannot mark one
+   battery and every selftest on `ubuntu-latest` and the newest Python, once a week and by hand
+   (`gh workflow run ci-newest-image.yml`). It is not a required check and never runs on a pull request, so it cannot mark one
    red; a failing run stays red on its own workflow, where failed-run notices reach someone.
-2. When it has been green for a few days, move the pin in one PR: replace `ubuntu-24.04` with
+2. When it is green on two runs, move the pin in one PR: replace `ubuntu-24.04` with
    the new image name in `.github/workflows/` and `templates/workflows/` (`grep -rn
    'ubuntu-24.04' .github templates`), and fix whatever the newer Python or tools broke. The PR's
    own Kit checks, now on the new image, are the proof.

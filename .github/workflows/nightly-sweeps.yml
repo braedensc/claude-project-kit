@@ -1,0 +1,44 @@
+name: Nightly temp-leak sweeps
+
+# Every `test:*` battery, swept for leftovers once a night on main. A pull request sweeps only the
+# batteries whose own script it changed (ci.yml, "Temp-leak sweeps"), so a leak that comes in through
+# a shared module shows here, the next morning. Until 25 Dec 2026 every push swept all of them: in the
+# month before, those sweeps went red 17 times, each time together with Kit checks and never alone.
+#
+# It is not a required check. A failing run stays red on this workflow, where GitHub's failed-run
+# notices reach someone (no `continue-on-error`: a failure that succeeds tells nobody).
+
+on:
+  schedule:
+    - cron: '43 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly-sweeps:
+    name: Nightly temp-leak sweeps shard ${{ matrix.shard }}/2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # The secret-scan battery needs secretlint.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Selftests leave nothing behind (this shard's batteries, each with its own TMPDIR)
+        run: python3 scripts/check_temp_leaks.py --shard sweeps/${{ matrix.shard }}
+
+      - name: Selftests leave nothing behind on a SIGTERM either (each stopped 1 s in)
+        run: python3 scripts/check_temp_leaks.py --sigterm 1 --shard sweeps/${{ matrix.shard }}

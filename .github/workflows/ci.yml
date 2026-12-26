@@ -1117,23 +1117,39 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
+    # What this push changed is measured from here: the pull request's base, or main before the push.
+    env:
+      BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps:
+      # The whole history, so BEFORE is there to compare with.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
-      # The secret-scan battery needs secretlint.
-      - name: Install dependencies
-        run: npm ci
+      # Kit checks runs every battery on 3.12. These run on the version the Mac has, so a change that
+      # breaks only there is caught in its own battery before the merge, not the next morning.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
 
-      - name: Selftests leave nothing behind (this shard's batteries, each with its own TMPDIR)
-        run: python3 scripts/check_temp_leaks.py --shard sweeps/${{ matrix.shard }}
+      # The secret-scan battery needs secretlint, and the workflow checks need PyYAML.
+      - name: Install dependencies
+        run: |
+          python3 -m pip install --quiet pyyaml
+          npm ci
+
+      # Only the batteries whose own script this push changed. nightly-sweeps.yml runs them all. When the
+      # change cannot be read, or a sweep tool changed, every battery of the shard runs.
+      - name: Selftests leave nothing behind (this shard's changed batteries, each with its own TMPDIR)
+        run: python3 scripts/check_temp_leaks.py --shard sweeps/${{ matrix.shard }} --changed-since "$BEFORE"
 
       - name: Selftests leave nothing behind on a SIGTERM either (each stopped 1 s in)
-        run: python3 scripts/check_temp_leaks.py --sigterm 1 --shard sweeps/${{ matrix.shard }}
+        run: python3 scripts/check_temp_leaks.py --sigterm 1 --shard sweeps/${{ matrix.shard }} --changed-since "$BEFORE"
 
   temp-leak-sweeps:
     name: Temp-leak sweeps

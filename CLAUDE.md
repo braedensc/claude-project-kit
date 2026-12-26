@@ -199,8 +199,14 @@ persistent path.
   verification line, depth in `<details>`, ≤ ~150 visible words. After committing on a
   feature branch, push and open the PR without asking. **Then stop — you never merge.**
 - **Stage E is the review.** Run no review workflow or review subagents of your own; Stage
-  E reviews every PR, with a stronger model for guarded paths. Run your selftests and
-  mutants before you push, then read Stage E's PR comment and answer it.
+  E reviews every PR, with a stronger model for guarded paths. Read its PR comment and
+  answer it.
+- **Test for the risk, once.** While you work, run only the selftests of what you changed;
+  before you push, run them all once. A green one is not run again until its code changes: CI
+  runs it again anyway. Mutants are for guards, security and code that can lose data or runs
+  with nobody watching: only the lines you changed, at most 20, one round. Two checks in a row
+  that find nothing new are the end. (An audit on 25 Dec 2026 found more than half of the
+  testing time going into testing the tests.)
 - **Docs are right-sized:** fix any doc a change makes stale in the same PR; don't
   expand proactively. New ADR (`docs/adr/YYYY-MM-DD-slug.md`, no numbers) only for a
   decision that changes the kit's shape, a guard, or the security model.
@@ -529,7 +535,7 @@ npm run test:agent-env       # the one list of agent-environment markers (KIT-69
 npm run test:cleanup-probe   # the cleanup probe (KIT-468): a snapshot of the role account's areas names and sizes
                              #   only; `compare` says what a run left behind, and never calls unread areas clean
 npm run check:temp-leaks     # every battery once, one at a time, in its own empty TMPDIR;
-                             #   a folder, process or file left behind fails (CI runs it);
+                             #   a folder, process or file left behind fails (CI: the changed ones on a push, all at night);
                              #   `-- --sigterm 1` stops each with SIGTERM 1 s in instead
 npm ci                  # installs husky + secretlint as the lockfile pins them, wires
                         #   the pre-commit hook (a session may not run `npm install`)
@@ -556,9 +562,11 @@ validation, the reusable-workflow call-contract check, the PR-base selftest, the
 placeholder integrity, the DoR, delivery-config, generation-gate, auto-approve,
 auto-merge, grader-path, safe-outputs, conflict-loop, union-check, telemetry, dashboard
 and weekly-review selftests, the secret-scan selftest, and, as the first step of shard 1, the secret
-scan on every PR. A separate job, **Temp-leak sweeps**, runs every battery again, each in
-its own empty TMPDIR, once to the end and once stopped by a SIGTERM, and fails on anything
-one leaves behind (KIT-450, KIT-617). **Each long job is parallel shard jobs and one fan-in job
+scan on every PR. A separate job, **Temp-leak sweeps**, runs each battery whose own script the push
+changed, on Python 3.9, in its own empty TMPDIR, once to the end and once stopped by a SIGTERM, and
+fails on anything one leaves behind (KIT-450, KIT-617). `nightly-sweeps.yml` sweeps them all once a
+night, `ci-mac-python.yml` runs them all on the Mac's Python once a night, and `ci-newest-image.yml`
+on the newest image once a week. **Each long job is parallel shard jobs and one fan-in job
 that keeps the old name (KIT-945):** `kit-checks-1` to `-3` (their steps are the list; each battery
 is in exactly one, which `check_ci_covers_tests.py` enforces), the sweeps in 2 shards and the Python 3.9
 job in 5 (the lists are in `scripts/check_ci_shards.py`, and `--verify` fails on a battery in none or in two).

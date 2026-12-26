@@ -9,10 +9,9 @@ name: CI on the newest image
 # nobody). How to move the pin once it is green: docs/TESTING.md, "Moving the runner pin".
 
 on:
+  # Once a week: a new image or Python arrives every few months. By hand after a fix.
   schedule:
-    - cron: '17 6 * * *'
-  push:
-    branches: [main]
+    - cron: '17 6 * * 1'
   workflow_dispatch:
 
 permissions:
