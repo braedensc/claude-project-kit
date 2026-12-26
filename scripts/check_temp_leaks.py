@@ -5,6 +5,7 @@
     python3 scripts/check_temp_leaks.py --sigterm 1   # …and stop each with SIGTERM 1 s in
     python3 scripts/check_temp_leaks.py --only hooks,stage-e-setup
     python3 scripts/check_temp_leaks.py --shard sweeps/1   # one CI shard (scripts/check_ci_shards.py owns the lists)
+    python3 scripts/check_temp_leaks.py --changed-since REF   # only the batteries whose own script changed since REF
     python3 scripts/check_temp_leaks.py --list        # the batteries it would run
     python3 scripts/check_temp_leaks.py --selftest    # this check's own battery
 
@@ -77,6 +78,35 @@ def load_batteries(repo):
         scripts = json.load(fh).get("scripts") or {}
     return [(k, v) for k, v in scripts.items()
             if k.startswith("test:") and isinstance(v, str) and v.strip()]
+
+
+# A change to one of these can change what every battery leaves behind, so it selects them all.
+SWEEP_TOOLS = ("scripts/check_temp_leaks.py", "scripts/scratch_run.py", "scripts/check_ci_shards.py")
+
+
+def changed_batteries(repo, batteries, ref):
+    """(batteries whose own script or command changed since `ref`, a sentence saying what was chosen and why).
+    A pull request sweeps these; the nightly run sweeps them all, which is where a leak through a shared
+    module shows. When the change cannot be read, every battery is chosen: a sweep never shrinks
+    because of an error."""
+    def git(*args):
+        return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+    diff = git("diff", "--name-only", "--no-renames", ref, "HEAD", "--")
+    before = git("show", f"{ref}:package.json")
+    try:
+        old = json.loads(before.stdout).get("scripts") or {}
+    except (ValueError, AttributeError):
+        old = None
+    if diff.returncode or before.returncode or old is None:
+        return batteries, f"could not read what changed since {ref!r}, so every battery runs"
+    changed = set(diff.stdout.splitlines())
+    tools = sorted(changed & set(SWEEP_TOOLS))
+    if tools:
+        return batteries, f"{', '.join(tools)} changed, so every battery runs"
+    chosen = [(n, c) for n, c in batteries
+              if old.get(n) != c or changed & set(re.findall(r"[\w-][\w./-]*|\.\w[\w./-]*", c))]
+    return chosen, (f"{len(chosen)} of {len(batteries)} batteries have a changed script since {ref!r}; "
+                    "the nightly run sweeps them all")
 
 
 def group(names):
@@ -588,6 +618,50 @@ def selftest():
         expect("--shard with a shard number out of range, or no FAMILY/N, is exit 2",
                (shard_runs["sweeps/99"].returncode, shard_runs["nonsense"].returncode), (2, 2))
 
+        # --changed-since: a pull request sweeps the batteries whose own script it changed.
+        work = os.path.join(parent, "changed")
+        os.makedirs(os.path.join(work, "scripts"))
+
+        def put(name, text):
+            with open(os.path.join(work, name), "w", encoding="utf-8") as fh:
+                fh.write(text)
+
+        def commit():
+            subprocess.run(["git", "-C", work, "add", "-A"], capture_output=True, check=True)
+            subprocess.run(["git", "-C", work, "-c", "user.name=t", "-c", "user.email=t@example.com",
+                            "-c", "core.hooksPath=/dev/null", "commit", "-qm", "x"], capture_output=True, check=True)
+
+        def picked(ref):
+            chosen, why = changed_batteries(work, load_batteries(work), ref)
+            return [n for n, _ in chosen], why
+        subprocess.run(["git", "init", "-q", work], capture_output=True, check=True)
+        scripts = {"test:a": "python3 scripts/a.py --selftest", "test:b": "python3 scripts/b.py --selftest && true"}
+        put("package.json", json.dumps({"scripts": scripts}))
+        for name in ("scripts/a.py", "scripts/b.py", "scripts/scratch_run.py"):
+            put(name, "pass\n")
+        commit()
+        put("scripts/b.py", "print()\n")
+        put("notes.md", "x\n")
+        commit()
+        expect("--changed-since picks the battery whose script changed, and no other", picked("HEAD~1")[0], ["test:b"])
+        put("notes.md", "y\n")
+        commit()
+        expect("--changed-since picks none when no battery's script changed", picked("HEAD~1")[0], [])
+        r = subprocess.run([py, os.path.abspath(__file__), "--repo", work, "--changed-since", "HEAD~1"],
+                           capture_output=True, text=True)
+        expect("a sweep with nothing to do passes and says so",
+               (r.returncode, "NOTHING TO SWEEP" in r.stdout), (0, True))
+        put("package.json", json.dumps({"scripts": dict(scripts, **{"test:c": "true"})}))
+        commit()
+        expect("--changed-since picks a new battery", picked("HEAD~1")[0], ["test:c"])
+        expect("--changed-since runs every battery when the commit is unknown, and says so",
+               (picked("no-such-commit")[0], "could not read" in picked("no-such-commit")[1]),
+               (["test:a", "test:b", "test:c"], True))
+        put("scripts/scratch_run.py", "print()\n")
+        commit()
+        expect("--changed-since runs every battery when a sweep tool changed",
+               picked("HEAD~1")[0], ["test:a", "test:b", "test:c"])
+
     expect("the selftest's own folder is gone", os.path.exists(outer), False)
     if failures:
         print(f"\n{len(failures)} check(s) failed: {', '.join(failures)}")
@@ -635,6 +709,16 @@ def main(argv):
                   f"{', '.join(unknown)}")
             return 2
         batteries = [(n, c) for n, c in batteries if n in wanted]
+    if "--changed-since" in argv:
+        at = argv.index("--changed-since") + 1
+        if at >= len(argv) or argv[at].startswith("-"):
+            print("check_temp_leaks: --changed-since needs a commit")
+            return 2
+        batteries, why = changed_batteries(repo, batteries, argv[at])
+        print(f"check_temp_leaks: {why}")
+        if not batteries:
+            print("check_temp_leaks: NOTHING TO SWEEP here: no battery in this share changed.")
+            return 0
     if "--list" in argv:
         for name, command in batteries:
             print(f"{name:28} {command}")

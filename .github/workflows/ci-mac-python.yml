@@ -8,8 +8,13 @@ name: CI on the Mac's Python
 #
 # It is a NEW workflow with its own job name on purpose: "Kit checks" is a required status
 # context, and renaming or matrixing it would leave every PR waiting forever. This job is NOT
-# required until the owner adds it (docs/TESTING.md, "Which Python each job runs"); a failure
-# turns the PR red. No `continue-on-error`: a failure that succeeds tells nobody.
+# required, and must not be while it runs only at night (a required check that never starts holds
+# every PR). No `continue-on-error`: a failure that succeeds tells nobody.
+#
+# ONCE A NIGHT, NOT ON EVERY PUSH, since 25 Dec 2026. In the month before, it took 5,800 of CI's
+# 8,200 machine minutes. 41 of its 56 finished runs were red: 24 because GitHub had no Mac to give, 16 on a
+# commit Kit checks had failed too, and 1 alone. A break that only this Python shows is seen
+# the next morning. On a pull request it runs only when this file changes.
 #
 # KIT-945. One job ran every battery one after another and took 28m31s and 29m38s of its 30
 # minutes, then was cancelled at the limit on two PRs while running test:acceptance-setup, so the
@@ -19,10 +24,12 @@ name: CI on the Mac's Python
 # as a pass.
 
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: '23 7 * * *'
+  workflow_dispatch:
   pull_request:
     types: [opened, synchronize, reopened]
+    paths: ['.github/workflows/ci-mac-python.yml']
 
 permissions:
   contents: read

@@ -124,7 +124,8 @@ You open it, drive it green, and stop.
 
 **Stage E is the review, so run no review of your own.** No review workflow and no review
 subagents: a second review costs many times what Stage E does. Guard code is no exception;
-Stage E gives it a stronger model. Before you push, run your selftests and your mutants.
+Stage E gives it a stronger model. Before you push, run your selftests once. Run mutants only for
+a guard, for security, or for code that can lose data: the lines you changed, at most 20, one round.
 After, read Stage E's comment on your PR and answer it: fix a real finding, or say why not.
 
 **You do not get to leave it red.** A Stop hook checks your PR every time you try

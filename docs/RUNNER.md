@@ -840,7 +840,7 @@ and `test:runner-probe`.
 
 **Our own sandbox is checked for real only on a Mac.** On a Mac, `test:harness-claude` runs a
 review's profile with the system's own `sandbox-exec`, and `test:runner` runs a review session
-inside it. The CI job on the Mac's Python runs both on every pull request. On any other system they
+inside it. The CI job on the Mac's Python runs both once a night. On any other system they
 print that they skipped it, and only the profile's text is checked. The probe runs the real program
 inside it, on the owner's Mac.
 
