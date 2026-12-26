@@ -19,9 +19,15 @@ permissions:
 
 jobs:
   newest-image:
-    name: Kit checks (newest image, not required)
+    name: Kit checks (newest image, not required) shard ${{ matrix.shard }}/2
     runs-on: ubuntu-latest # the one workflow allowed to: scripts/check_runner_pin.py
+    # Two halves since 25 Dec 2026: as one job it was cut off at this limit in three of its last six
+    # runs, so the batteries at the end got no run. The lists are the sweeps' (check_ci_shards.py).
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v4
 
@@ -44,8 +50,6 @@ jobs:
           python3 -m pip install --quiet pyyaml
           npm ci
 
-      - name: The hook battery
-        run: python3 .claude/hooks/test_hooks.py
-
-      - name: Every selftest battery, one at a time (the same step the pinned job ends with)
-        run: python3 scripts/check_temp_leaks.py
+      # The hook battery is one of them (test:hooks).
+      - name: This half's selftest batteries, one at a time
+        run: python3 scripts/check_temp_leaks.py --shard sweeps/${{ matrix.shard }}
