@@ -529,10 +529,11 @@ def scan_steps():
             out[rel] = (["no job %s with three steps" % job], None)
             continue
         problems = []
-        if tuple(steps[0]) != ("      - uses: actions/checkout@v4",):
+        # The action and its owner are pinned; any major version of it is, so an update can land.
+        if len(steps[0]) != 1 or not re.fullmatch(r"      - uses: actions/checkout@v\d+", steps[0][0]):
             problems.append("step 1 is not the plain checkout")
-        if tuple(steps[1]) != ("      - uses: actions/setup-node@v4", "        with:",
-                               "          node-version: 22"):
+        if (not re.fullmatch(r"      - uses: actions/setup-node@v\d+", steps[1][0])
+                or tuple(steps[1][1:]) != ("        with:", "          node-version: 22")):
             problems.append("step 2 is not Node 22 without the npm cache")
         scan = steps[2]
         if scan[0] != "      - name: " + SCAN_STEP:
