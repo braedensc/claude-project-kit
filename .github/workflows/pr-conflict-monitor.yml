@@ -93,7 +93,7 @@ jobs:
     steps:
       # The default-branch copy of the script (push/schedule/dispatch never check
       # out PR code), and no credential left in .git — this job never pushes.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 

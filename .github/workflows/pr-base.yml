@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The check is only as good as its decision function, so the selftest runs
       # first; if it fails, the check below is not trusted and the job is red.
