@@ -569,7 +569,7 @@ night, `ci-mac-python.yml` runs them all on the Mac's Python once a night, and `
 on the newest image once a week. **Each long job is parallel shard jobs and one fan-in job
 that keeps the old name (KIT-945):** `kit-checks-1` to `-3` (their steps are the list; each battery
 is in exactly one, which `check_ci_covers_tests.py` enforces), the sweeps in 2 shards and the Python 3.9
-job in 5 (the lists are in `scripts/check_ci_shards.py`, and `--verify` fails on a battery in none or in two).
+job in 2 (the lists are in `scripts/check_ci_shards.py`, and `--verify` fails on a battery in none or in two).
 A fan-in job runs `if: always()` and fails unless every shard's result is `success`, because a job whose
 `needs` failed is skipped and a skipped required check can read as a pass. A new battery needs a step in
 one `kit-checks-N` job and a name in one list of each family in `scripts/check_ci_shards.py`. `main` is protected: **four** contexts are required —

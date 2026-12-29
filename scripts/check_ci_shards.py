@@ -37,7 +37,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 
 # The batteries of each shard, balanced on measured times (20 Nov 2026, Ubuntu): the sweeps by
-# 482 s and 481 s, the Mac job on the first macOS runs (test:runner-setup alone is 9.5 minutes there).
+# 482 s and 481 s, the Mac job's two shards by 1,370 s each on the runs of 24 to 26 Dec 2026
+# (test:runner-setup alone is about 11 minutes there). Two, not five: from 26 to 29 Dec every night run
+# failed because GitHub had no Mac for two to four of the five jobs.
 # Add a new battery to the shortest list. Order inside a list is the order they run.
 SWEEPS = [
     [
@@ -84,51 +86,43 @@ SWEEPS = [
 
 MAC = [
     [
-        "test:dor", "test:approve", "test:graders", "test:plan-executor", "test:plan-poller",
-        "test:review-local", "test:pass-lock", "test:install", "test:ask", "test:chat-lane-setup",
-        "test:bridge-push-setup", "test:bridge-requests", "test:review-poller", "test:look",
-        "test:sweep-setup", "test:watcher", "test:watcher-copy", "test:watcher-tracker",
-        "test:hold", "test:morning", "test:validator-brief", "test:validator-pieces",
-        "test:validator-plans", "test:validator-limits", "test:sprint-plan", "test:queue-pool",
-        "test:runner-probe", "test:runner", "test:runner-limits", "test:session-tools",
-        "test:writer-key", "test:notifier", "test:conflict-waker-setup", "test:watch",
-        "test:branch-rule", "test:stdlib-only", "test:secret-scan", "test:sync-kit",
+        "test:graders", "test:plan-executor", "test:pass-lock", "test:ask",
+        "test:bridge-push-setup", "test:look", "test:watcher", "test:watcher-tracker", "test:hold",
+        "test:morning", "test:validator-pieces", "test:validator-limits", "test:runner-limits",
+        "test:writer-key", "test:notifier", "test:watch", "test:runner-setup", "test:merge",
+        "test:telemetry", "test:block", "test:github-app", "test:status", "test:validator-route",
+        "test:sprint", "test:usage", "test:spend-ledger", "test:heartbeat-monitor", "test:update",
+        "test:union", "test:pr-base", "test:hooks-path", "test:dispatcher-removal",
+        "test:repo-setup", "test:ci-shards", "test:settings-ignored", "test:safe-outputs",
+        "test:review", "test:criteria-snapshot", "test:stage-a-setup", "test:settings",
+        "test:bridge-push", "test:sweep", "test:watcher-page", "test:day-planner",
+        "test:validator-settings", "test:validator-evidence", "test:sprint-changes",
+        "test:queue-order", "test:runner-guard", "test:queue-setup", "test:bounce",
+        "test:runner-pin", "test:routing-tags", "test:temp-leaks", "test:agent-env",
+        "test:cleanup-probe", "test:bypass", "test:workflow-calls", "test:lifecycle",
+        "test:root-guard", "test:stage-e-setup", "test:stage-e-app", "test:bridge", "test:catchup",
+        "test:tech-lead-tools", "test:validator-ledger", "test:validator-app", "test:sprint-review",
+        "test:queue-start", "test:notifier-setup", "test:acceptance-setup", "test:agent-trigger",
     ],
     [
-        "test:runner-setup",
-    ],
-    [
-        "test:emit", "test:merge", "test:telemetry", "test:block", "test:github-app",
-        "test:model-switch", "test:status", "test:validator-facts", "test:validator-check",
-        "test:validator-route", "test:sprint", "test:usage", "test:spend-ledger",
-        "test:queue-read", "test:runner-live", "test:day-plan", "test:heartbeat-monitor",
-        "test:update", "test:union", "test:acceptance-poller", "test:pr-base", "test:hooks-path",
-        "test:label-gate", "test:gate-policy", "test:dispatcher-removal", "test:repo-setup", "test:ci-covers",
-        "test:ci-shards", "test:settings-ignored",
-    ],
-    [
-        "test:hooks", "test:jsonschema", "test:local-dispatch", "test:safe-outputs",
-        "test:review", "test:gh-fallback", "test:criteria-snapshot", "test:stage-a-setup",
-        "test:settings", "test:chat-cap", "test:bridge-push", "test:bridge-setup", "test:voice",
-        "test:telemetry-local", "test:sweep", "test:watcher-page", "test:day-planner",
-        "test:validator-settings", "test:validator-evidence", "test:validator-run",
-        "test:standup", "test:sprint-changes", "test:window", "test:queue-order",
-        "test:session-kinds", "test:harness-claude", "test:runner-guard", "test:runner-store",
-        "test:queue-setup", "test:bounce", "test:conflict", "test:template-label-gate",
-        "test:runner-pin", "test:alert-pages", "test:routing-tags", "test:temp-leaks",
-        "test:agent-env", "test:cleanup-probe",
-    ],
-    [
-        "test:bypass", "test:workflow-calls", "test:delivery", "test:schemas",
-        "test:sync-user-skills", "test:lifecycle", "test:dashboard", "test:review-basis",
-        "test:root-guard", "test:stage-e-setup", "test:stage-e-app", "test:parts", "test:bridge",
-        "test:bridge-transport", "test:ws-client", "test:bridge-modules", "test:finding-poller",
-        "test:catchup", "test:watcher-setup", "test:watcher-judge", "test:tech-lead-tools",
-        "test:validator-ledger", "test:validator-app", "test:validator-merge",
-        "test:validator-setup", "test:tech-lead-turn", "test:sprint-review",
-        "test:queue-settings", "test:usage-runs", "test:queue-start", "test:notifier-setup",
-        "test:session-brief", "test:acceptance-run", "test:acceptance-setup",
-        "test:agent-trigger", "test:direct-checks", "test:machine-tickets", "test:scratch-run",
+        "test:dor", "test:approve", "test:plan-poller", "test:review-local", "test:install",
+        "test:chat-lane-setup", "test:bridge-requests", "test:review-poller", "test:sweep-setup",
+        "test:watcher-copy", "test:validator-brief", "test:validator-plans", "test:sprint-plan",
+        "test:queue-pool", "test:runner-probe", "test:runner", "test:session-tools",
+        "test:conflict-waker-setup", "test:branch-rule", "test:stdlib-only", "test:secret-scan",
+        "test:sync-kit", "test:emit", "test:model-switch", "test:validator-facts",
+        "test:validator-check", "test:queue-read", "test:runner-live", "test:day-plan",
+        "test:acceptance-poller", "test:label-gate", "test:gate-policy", "test:ci-covers",
+        "test:hooks", "test:jsonschema", "test:local-dispatch", "test:gh-fallback", "test:chat-cap",
+        "test:bridge-setup", "test:voice", "test:telemetry-local", "test:validator-run",
+        "test:standup", "test:window", "test:session-kinds", "test:harness-claude",
+        "test:runner-store", "test:conflict", "test:template-label-gate", "test:alert-pages",
+        "test:delivery", "test:schemas", "test:sync-user-skills", "test:dashboard",
+        "test:review-basis", "test:parts", "test:bridge-transport", "test:ws-client",
+        "test:bridge-modules", "test:finding-poller", "test:watcher-setup", "test:watcher-judge",
+        "test:validator-merge", "test:validator-setup", "test:tech-lead-turn",
+        "test:queue-settings", "test:usage-runs", "test:session-brief", "test:acceptance-run",
+        "test:direct-checks", "test:machine-tickets", "test:scratch-run",
     ],
 ]
 
