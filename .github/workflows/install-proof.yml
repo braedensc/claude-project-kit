@@ -57,7 +57,7 @@ jobs:
     steps:
       # No credential is kept in the checkout: the command's own `git ls-remote origin` reads a
       # public repository, as a new user's Mac would.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
