@@ -255,7 +255,7 @@ fan-in job that keeps the old name (next section).
 | Kit checks (newest image, not required) shard 1/2, 2/2 | 20 minutes | no, runs once a week | | one job until 25 Dec 2026, cut off at 20 minutes in three of its last six runs |
 | Provenance scan | 10 minutes | yes | under a minute | under a minute |
 | Kit checks (Python 3.9, the Mac's) (fan-in) | 5 minutes | no | one job, 28m31s and 29m38s of 30, then cancelled | under 15 seconds |
-| Kit checks (Python 3.9, the Mac's) shard 1/5 to 5/5 | 20 minutes | no | | 4.3 to 6.7 minutes for shards 1, 3, 4 and 5; 11.1 to 12.9 minutes for shard 2 (test:runner-setup alone is about 9.5 minutes on macOS), three runs |
+| Kit checks (Python 3.9, the Mac's) shard 1/2, 2/2 | 40 minutes | no | | about 23 minutes of batteries each, reckoned from the five-shard runs of 24 to 26 Dec 2026 |
 
 ## How the batteries are split (KIT-945)
 
@@ -268,7 +268,7 @@ old name. Branch protection requires "Kit checks", "Provenance scan", "Hooks cha
 | --- | --- | --- | --- |
 | Kit checks | `kit-checks-1` to `-3` in `ci.yml`: their steps are the list | the workflow | `scripts/check_ci_covers_tests.py`: a `test:*` battery run by no shard job, or by two, fails |
 | Temp-leak sweeps | `temp-leak-sweeps-shards`, a matrix of 2 | `scripts/check_ci_shards.py` (`SWEEPS`) | `check_ci_shards.py --verify` |
-| Kit checks (Python 3.9, the Mac's) | `mac-python-shards`, a matrix of 5 | `scripts/check_ci_shards.py` (`MAC`) | `check_ci_shards.py --verify` |
+| Kit checks (Python 3.9, the Mac's) | `mac-python-shards`, a matrix of 2 | `scripts/check_ci_shards.py` (`MAC`) | `check_ci_shards.py --verify` |
 
 **A new battery** needs its `test:*` script, a step in exactly one `kit-checks-N` job (the shortest
 one), and a name in exactly one list of `SWEEPS` and of `MAC` in `scripts/check_ci_shards.py`. A battery
@@ -333,7 +333,7 @@ sweeps of a push run its changed batteries on 3.9 before the merge.
 
 The Python 3.9 job (`.github/workflows/ci-mac-python.yml`) puts a `python3` link to
 `/usr/bin/python3` first on the PATH, then fails unless `python3 -V` says 3.9 and matches
-`/usr/bin/python3 -V`. It is five shard jobs. Shard 1 byte-compiles every tracked `.py`; every shard then
+`/usr/bin/python3 -V`. It is two shard jobs. Shard 1 byte-compiles every tracked `.py`; every shard then
 runs its share of the batteries with `check_temp_leaks.py --shard mac/N` (the hook battery and the others,
 one at a time in each shard). Shard 1 also runs the **direct checks**:
 the scripts Kit checks runs bare over the real tree (runner pin, agent trigger, standard-library,
