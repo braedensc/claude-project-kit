@@ -255,7 +255,7 @@ fan-in job that keeps the old name (next section).
 | Kit checks (newest image, not required) shard 1/2, 2/2 | 20 minutes | no, runs once a week | | one job until 25 Dec 2026, cut off at 20 minutes in three of its last six runs |
 | Provenance scan | 10 minutes | yes | under a minute | under a minute |
 | Kit checks (Python 3.9, the Mac's) (fan-in) | 5 minutes | no | one job, 28m31s and 29m38s of 30, then cancelled | under 15 seconds |
-| Kit checks (Python 3.9, the Mac's) shard 1/2, 2/2 | 40 minutes | no | | about 23 minutes of batteries each, reckoned from the five-shard runs of 24 to 26 Dec 2026 |
+| Kit checks (Python 3.9, the Mac's) shard 1/2, 2/2 | 60 minutes | no | | about 40 minutes each on an Intel Mac (30 Dec 2026: 33 and 35 with one battery each cut off); 20 on an Apple-chip one |
 
 ## How the batteries are split (KIT-945)
 
@@ -327,7 +327,7 @@ sweeps of a push run its changed batteries on 3.9 before the merge.
 | Temp-leak sweeps (changed batteries) | `ubuntu-24.04` | 3.9, from `setup-python` |
 | Nightly temp-leak sweeps | `ubuntu-24.04` | the runner's own, 3.12 |
 | CI on the newest image (weekly) | `ubuntu-latest` | the newest 3.x |
-| Kit checks (Python 3.9, the Mac's) (nightly) | `macos-15` | `/usr/bin/python3`, 3.9.x |
+| Kit checks (Python 3.9, the Mac's) (nightly) | `macos-15-intel` | `/usr/bin/python3`, 3.9.x |
 | Install proof (a clean Mac) | `macos-15` | `/usr/bin/python3`, 3.9.x |
 | The Mac | the owner's | `/usr/bin/python3`, 3.9.6 |
 
@@ -345,7 +345,8 @@ the list differ (`npm run test:direct-checks`).
 It runs **once a night on main**, by hand (`gh workflow run ci-mac-python.yml`), and on a pull request
 that changes the workflow itself. It was on every push until 25 Dec 2026: in the month before, 41 of
 its 56 finished runs were red, 24 of them because GitHub had no Mac to give, and it took about 70% of CI's
-machine time. It is **not a required context** and must not become one: a required check that never
+machine time. Since 30 Dec 2026 it runs on an Intel Mac, because GitHub runs out of the Apple-chip ones:
+half as fast, so a battery there has 30 minutes, not 15. It is **not a required context** and must not become one: a required check that never
 starts on a PR holds that PR forever. If a shard nears its limit, add a shard or rebalance
 the lists in `scripts/check_ci_shards.py`; do not trim batteries.
 
@@ -427,8 +428,9 @@ passwords: it only looks, and a hosted runner's `sudo` asks for none. A person a
 first screen, the consent page and the questions never run. And a Mac without the developer tools,
 since the image has them.
 
-**Moving its image pin.** In one PR, change `runs-on: macos-15` in `install-proof.yml` and in
-`ci-mac-python.yml` (the two are meant to share an image) to the new image name.
+**Moving its image pin.** In one PR, change `runs-on: macos-15` in `install-proof.yml` and
+`runs-on: macos-15-intel` in `ci-mac-python.yml` to the same new macOS version. The nightly job stays on
+an Intel image as long as GitHub runs out of Apple-chip Macs (the reason is in its workflow).
 `python3 scripts/check_runner_pin.py` fails any `-latest` label. The PR's own run on the new
 image is the proof: read the macOS version, `/usr/bin/python3 -V` and developer-tools lines of its
 "What clean means" step, and say in the PR if any of them changed, since that Python is the one the

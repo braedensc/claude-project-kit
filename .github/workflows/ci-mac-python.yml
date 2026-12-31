@@ -6,6 +6,13 @@ name: CI on the Mac's Python
 # merged, and then broke the live jobs. A GitHub macOS runner has Apple's Python at the same
 # path and version, so this job runs the batteries on it.
 #
+# AN INTEL MAC, NOT AN APPLE-CHIP ONE, since 30 Dec 2026. GitHub runs out of the Apple-chip Macs behind
+# `macos-15`: from 23 to 30 Dec it gave this repository one for 130 of 272 requests (14 of 52 at the
+# hours the night run starts) and dropped the rest after 15 minutes. All five night runs from 26 to
+# 30 Dec were red for that alone, and a second request did no better than the first (26 of 53).
+# `macos-15-intel` is the same macOS 15 with the same Python on other hardware. What it cannot show
+# is a break that only an Apple chip has.
+#
 # It is a NEW workflow with its own job name on purpose: "Kit checks" is a required status
 # context, and renaming or matrixing it would leave every PR waiting forever. This job is NOT
 # required, and must not be while it runs only at night (a required check that never starts holds
@@ -19,10 +26,9 @@ name: CI on the Mac's Python
 # KIT-945. One job ran every battery one after another and took 28m31s and 29m38s of its 30
 # minutes, then was cancelled at the limit on two PRs while running test:acceptance-setup, so the
 # batteries after it got no run on the Python the Mac runs. It is parallel shard jobs now (five
-# until 29 Dec 2026, two since: from 26 Dec every night run lost jobs because GitHub had no Mac),
-# from the lists in scripts/check_ci_shards.py, and a fan-in job that keeps the old name. The fan-in
-# fails unless every shard succeeded: a job whose needs failed is skipped, and a skip can read
-# as a pass.
+# until 29 Dec 2026, two since), from the lists in scripts/check_ci_shards.py, and a fan-in job that
+# keeps the old name. The fan-in fails unless every shard succeeded: a job whose needs failed is
+# skipped, and a skip can read as a pass.
 
 on:
   schedule:
@@ -38,10 +44,11 @@ permissions:
 jobs:
   mac-python-shards:
     name: Kit checks (Python 3.9, the Mac's) shard ${{ matrix.shard }}/2
-    runs-on: macos-15
-    # 40: two shards of the batteries, about 23 minutes of batteries each on the runs of 24 to
-    # 26 Dec 2026, plus setup.
-    timeout-minutes: 40
+    runs-on: macos-15-intel
+    # 60: the Intel Macs take about twice as long as the Apple-chip ones. On 30 Dec 2026 the shards ran
+    # 33 and 35 minutes with one battery each cut off at 15 (test:runner-setup, test:runner-live), so
+    # about 40 whole.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -99,10 +106,11 @@ jobs:
 
       # This shard's share of the test:* batteries, one at a time, each with its own TMPDIR. The lists
       # are scripts/check_ci_shards.py, which fails CI when one is missing or in two shards.
+      # 1800 seconds a battery, not the usual 900: the two slowest take 8 and 10 minutes on an Apple chip.
       - name: This shard's selftest batteries, one at a time
         run: |
           python3 -V
-          python3 scripts/check_temp_leaks.py --shard mac/${{ matrix.shard }}
+          python3 scripts/check_temp_leaks.py --timeout 1800 --shard mac/${{ matrix.shard }}
 
   mac-python:
     name: Kit checks (Python 3.9, the Mac's)
