@@ -6596,6 +6596,7 @@ def selftest():
         ok("KIT-931: with no good pass on record the read goes back the full ceiling",
            win_none == TICKET_WINDOW_DAYS, win_none)
         sd = _since_stub(700, spread)
+        asked_at = time.time()   # judged from here: the reads below take over 5 s on a slow machine
         got = sd.recent_tickets("KIT", 20, window_days=TICKET_FLOOR_DAYS)
         ok("KIT-931: a busy team (700 updates in 14 days) is read in the floor window, not failed",
            90 <= len(got) <= 110 and len(sd.calls) <= 3, (len(got), sd.calls))
@@ -6613,7 +6614,7 @@ def selftest():
            "FAILURE" in said2 and len(sd_run.calls) == TICKET_MAX_PAGES, (said2, len(sd_run.calls)))
         ok("KIT-931: the read sends its window to the tracker as a since filter",
            "updatedAt:{gt:$s}" in _GqlStub.asked[0] and abs(
-               _moment(sd.sent[0]) - (time.time() - TICKET_FLOOR_DAYS * 86400)) < 5, sd.sent[:1])
+               _moment(sd.sent[0]) - (asked_at - TICKET_FLOOR_DAYS * 86400)) < 5, sd.sent[:1])
 
         # The window itself, from the last good pass.
         lg_cfg = dict(cfg, state_dir=os.path.join(tmp, "lg2"))
